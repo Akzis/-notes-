@@ -59,23 +59,35 @@ try {
     await choose("светлая");
     await page.waitForTimeout(700);
     for (const [label, target] of [["тёмная", 0], ["светлая", 255]]) {
-      await page.evaluate(() => {
+      await themeButton.click();
+      const item = page.locator(".menu.shown").getByRole("menuitem", {name:label, exact:true});
+      await item.waitFor({state:"visible"});
+      // Start on the actual selection event, not while Playwright opens the menu.
+      await item.evaluate((el, expected) => {
         window.themeSamples = [];
-        const start = performance.now();
-        const tick = t => {
-          window.themeSamples.push({t:t-start, color:getComputedStyle(document.body).backgroundColor});
-          if (t-start < 1100) requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      });
-      await choose(label);
-      await page.waitForTimeout(1150);
-      const samples = await page.evaluate(() => window.themeSamples);
+        window.themeMeasurement = new Promise(resolve => {
+          el.addEventListener("click", () => {
+            const start = performance.now();
+            let applied = null;
+            const tick = t => {
+              if (applied === null && document.documentElement.dataset.theme === expected) applied = t;
+              window.themeSamples.push({t:t-start, color:getComputedStyle(document.body).backgroundColor, applied:applied !== null});
+              if ((applied === null && t-start < 5000) || (applied !== null && t-applied < 1100)) requestAnimationFrame(tick);
+              else resolve({samples:window.themeSamples, applyDelay:applied === null ? null : applied-start});
+            };
+            requestAnimationFrame(tick);
+          }, {capture:true, once:true});
+        });
+      }, target === 0 ? "dark" : "light");
+      await item.click();
+      const {samples, applyDelay} = await page.evaluate(() => window.themeMeasurement);
+      await writeFile(out + "/theme-timing-" + target + ".json", JSON.stringify({applyDelay,samples}));
+      assert(applyDelay !== null, "theme was not applied within 5 seconds");
       await writeFile(out + "/theme-" + target + ".json", JSON.stringify(samples));
       const values = samples.map(s => { const m = /^rgba?\(\s*([0-9.]+)/.exec(s.color); assert(m, `unexpected color: ${s.color}`); return Number(m[1]); });
       assert(new Set(values.filter(v => v > 0 && v < 255)).size >= 3, "missing intermediate theme colors");
       assert(Math.abs(values.at(-1)-target) <= 2, "wrong final theme color");
-      results.push({theme:label, frames:samples.length, maxFrameGap:Math.max(...samples.slice(1).map((s,i)=>s.t-samples[i].t))});
+      results.push({theme:label, applyDelay, frames:samples.length, maxFrameGap:Math.max(...samples.slice(1).map((s,i)=>s.t-samples[i].t))});
       await page.screenshot({path:out + "/theme-" + target + ".png"});
     }
     await choose("тёмная");
