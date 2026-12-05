@@ -402,22 +402,36 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
     const task = tasks[Number(event.dataset.task)];
     if (!task) return;
     const timed = event.classList.contains("cal-event");
+    const pointerId = down.pointerId;
     // Нижний край — растянуть: меняется только длительность, шаг 15 минут (как на маке).
     if (timed && el.classList.contains("cal-resize")) {
       down.preventDefault();
       const top = event.getBoundingClientRect().top;
       let minutes = task.minutes ?? 60;
       const grow = (e: PointerEvent) => {
+        if (e.pointerId !== pointerId || !event.isConnected) return;
         minutes = Math.max(15, Math.round(((e.clientY - top) / HOUR) * 4) * 15);
         event.style.height = `${(minutes / 60) * HOUR - 2}px`;
         event.querySelector("small")!.textContent = `${task.time}–${hhmm(Math.min(toMin(task.time!) + minutes, 1439))}`;
       };
-      const stop = async () => {
+      const cleanup = () => {
         removeEventListener("pointermove", grow); removeEventListener("pointerup", stop);
+        removeEventListener("pointercancel", abort); removeEventListener("blur", abort);
+      };
+      const abort = (e: Event) => {
+        if (e instanceof PointerEvent && e.pointerId !== pointerId) return;
+        cleanup();
+        if (root.isConnected) void render(true);
+      };
+      const stop = async (e: PointerEvent) => {
+        if (e.pointerId !== pointerId) return;
+        cleanup();
+        if (!event.isConnected) return;
         if (minutes !== (task.minutes ?? 60)) await setWhen(task, task.date, task.time, minutes).catch(() => {});
-        await render(true);
+        if (root.isConnected) await render(true);
       };
       addEventListener("pointermove", grow); addEventListener("pointerup", stop);
+      addEventListener("pointercancel", abort); addEventListener("blur", abort);
       return;
     }
     const start = { x: down.clientX, y: down.clientY };
@@ -427,15 +441,18 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
     let target: { day: string; minutes: number | null } | null = null;
     const applyMove = (e: PointerEvent) => {
       if (!moved && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) return;
-      moved = true;
-      event.classList.add("moving");
-      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".cal-col, .cal-allday-col");
+      if (!event.isConnected || !root.isConnected) { target = null; return; }
+      if (!moved) { moved = true; event.classList.add("moving"); }
+      // The moving event still belongs to its original column in the DOM.
+      // Ignore it and its descendants when resolving the destination underneath it.
+      const hit = document.elementsFromPoint(e.clientX, e.clientY).find(node => !event.contains(node));
+      const over = hit?.closest<HTMLElement>(".cal-col, .cal-allday-col");
       const cols = [...root.querySelectorAll<HTMLElement>(".cal-col")];
       const alls = [...root.querySelectorAll<HTMLElement>(".cal-allday-col")];
-      if (!over) { target = null; return; }
+      if (!over || !root.contains(over)) { target = null; return; }
       const index = over.classList.contains("cal-col") ? cols.indexOf(over) : alls.indexOf(over);
       const day = cols[index]?.dataset.day;
-      if (!day) return;
+      if (!day) { target = null; return; }
       if (over.classList.contains("cal-allday-col")) { target = { day, minutes: null }; event.style.transform = ""; return; }
       const r = over.getBoundingClientRect();
       const minutes = Math.max(0, Math.min(Math.round(((e.clientY - grab - r.top) / HOUR) * 4) * 15, 24 * 60 - (task.minutes ?? 60)));
@@ -449,22 +466,28 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
     let frame = 0;
     let latest: PointerEvent | null = null;
     const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
       latest = e;
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (latest) applyMove(latest); latest = null; });
     };
-    const cancel = () => {
+    const cleanup = () => {
       cancelAnimationFrame(frame);
+      latest = null;
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
       removeEventListener("pointercancel", cancel);
-      if (moved) void render(true);
+      removeEventListener("blur", cancel);
+    };
+    const cancel = (e: Event) => {
+      if (e instanceof PointerEvent && e.pointerId !== pointerId) return;
+      cleanup();
+      if (moved && root.isConnected) void render(true);
     };
     const up = async (e: PointerEvent) => {
-      cancelAnimationFrame(frame);
+      if (e.pointerId !== pointerId) return;
       if (latest || moved) applyMove(e);
-      removeEventListener("pointercancel", cancel);
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", up);
+      cleanup();
+      if (!event.isConnected || !root.isConnected) return;
       if (!moved) { card(task, start.x, start.y); return; }
       if (!target) return render(true);
       const time = target.minutes === null ? null : hhmm(target.minutes);
@@ -478,6 +501,7 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
     addEventListener("pointercancel", cancel);
+    addEventListener("blur", cancel);
   });
 
   // Календари слева: клик — показать или скрыть (только вид), «задачи сюда», «новый календарь».
