@@ -7,7 +7,7 @@ on:
     branches: [Dev/Multi]
     paths: ["desktop/**", ".github/workflows/desktop.yml"]
   pull_request:
-    paths: ["desktop/**"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
   workflow_dispatch:
 
 jobs:
@@ -99,11 +99,12 @@ jobs:
           Set-Content -NoNewline -Encoding utf8NoBOM "$cfg\vault-path" $v
       - name: Native window controls regression (#18)
         run: |
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
           Add-Type -TypeDefinition @'
           using System;
           using System.Runtime.InteropServices;
           public static class NotesWindow {
+            [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
             [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
             [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
           }
@@ -119,11 +120,33 @@ jobs:
           try {
             Wait-State { $p.Refresh(); $p.MainWindowHandle -ne [IntPtr]::Zero } "main window not found"
             $h = $p.MainWindowHandle
+            $style = [NotesWindow]::GetWindowLong($h, -16)
+            Write-Output ("window style: 0x{0:X8}" -f $style)
+            if (($style -band 0x00CB0000) -ne 0x00CB0000) { throw "native caption/system menu/minimize/maximize styles missing" }
+            Start-Sleep -Seconds 2
+            $bounds = [System.Windows.Forms.Screen]::FromHandle($h).Bounds
+            $bitmap = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            try {
+              $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+              $bitmap.Save("$env:RUNNER_TEMP\native-window.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally { $graphics.Dispose(); $bitmap.Dispose() }
             function Invoke-Caption($id) {
               $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
               $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
-              $button = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-              if ($null -eq $button -or -not $button.Current.IsEnabled -or $button.Current.IsOffscreen) { throw "caption button missing or unavailable: $id" }
+              $button = $null
+              for ($attempt = 0; $attempt -lt 40; $attempt++) {
+                $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+                $button = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+                if ($null -ne $button -and $button.Current.IsEnabled -and -not $button.Current.IsOffscreen) { break }
+                $button = $null
+                Start-Sleep -Milliseconds 250
+              }
+              if ($null -eq $button) {
+                $buttons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+                foreach ($b in $buttons) { Write-Output ("UIA button: id={0}; name={1}; offscreen={2}; enabled={3}" -f $b.Current.AutomationId, $b.Current.Name, $b.Current.IsOffscreen, $b.Current.IsEnabled) }
+                throw "caption button missing or unavailable: $id"
+              }
               $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             }
             Invoke-Caption "Maximize"
@@ -153,4 +176,9 @@ jobs:
           if ($log -match "FAIL" -or $log -notmatch "selftest: (\d+)/\1") { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: selftest-windows, path: "${{ runner.temp }}/selftest.log", if-no-files-found: warn }
+        with:
+          name: selftest-windows
+          path: |
+            ${{ runner.temp }}/selftest.log
+            ${{ runner.temp }}/native-window.png
+          if-no-files-found: warn
