@@ -8,13 +8,8 @@
         "height": 760,
         "minWidth": 870,
         "minHeight": 760,
-        "decorations": false,
-        "transparent": true,
-        "windowEffects": {
-          "effects": [
-            "mica"
-          ]
-        }
+        "decorations": true,
+        "transparent": false
       }
     ]
   },
