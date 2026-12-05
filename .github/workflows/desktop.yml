@@ -123,7 +123,12 @@ jobs:
             $style = [NotesWindow]::GetWindowLong($h, -16)
             Write-Output ("window style: 0x{0:X8}" -f $style)
             if (($style -band 0x00CB0000) -ne 0x00CB0000) { throw "native caption/system menu/minimize/maximize styles missing" }
-            Start-Sleep -Seconds 2
+            Wait-State {
+              $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+              $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+              $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition).Count -ge 5
+            } "application interface did not initialize"
+            Start-Sleep -Seconds 5
             $bounds = [System.Windows.Forms.Screen]::FromHandle($h).Bounds
             $bitmap = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
             $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
