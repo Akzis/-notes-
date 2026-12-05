@@ -425,14 +425,14 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
     const grab = timed ? down.clientY - event.getBoundingClientRect().top : 0;
     let moved = false;
     let target: { day: string; minutes: number | null } | null = null;
-    const move = (e: PointerEvent) => {
+    const applyMove = (e: PointerEvent) => {
       if (!moved && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) return;
       moved = true;
       event.classList.add("moving");
       const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".cal-col, .cal-allday-col");
       const cols = [...root.querySelectorAll<HTMLElement>(".cal-col")];
       const alls = [...root.querySelectorAll<HTMLElement>(".cal-allday-col")];
-      if (!over) return;
+      if (!over) { target = null; return; }
       const index = over.classList.contains("cal-col") ? cols.indexOf(over) : alls.indexOf(over);
       const day = cols[index]?.dataset.day;
       if (!day) return;
@@ -446,7 +446,23 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
         event.querySelector("small")!.textContent = hhmm(minutes);
       }
     };
-    const up = async () => {
+    let frame = 0;
+    let latest: PointerEvent | null = null;
+    const move = (e: PointerEvent) => {
+      latest = e;
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (latest) applyMove(latest); latest = null; });
+    };
+    const cancel = () => {
+      cancelAnimationFrame(frame);
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", cancel);
+      if (moved) void render(true);
+    };
+    const up = async (e: PointerEvent) => {
+      cancelAnimationFrame(frame);
+      if (latest || moved) applyMove(e);
+      removeEventListener("pointercancel", cancel);
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
       if (!moved) { card(task, start.x, start.y); return; }
@@ -461,6 +477,7 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
+    addEventListener("pointercancel", cancel);
   });
 
   // Календари слева: клик — показать или скрыть (только вид), «задачи сюда», «новый календарь».
