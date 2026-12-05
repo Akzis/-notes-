@@ -40,7 +40,7 @@ function options(host: HTMLElement): GlassOptions {
 
 // Пока идёт первый вход, приложение под ним закрыто непрозрачным слоем, но библиотека подмешивает стекло
 // нижних поверхностей в верхние — ободы его листа светились полосами по краям листа шагов (issue #9).
-const wanted = (host: HTMLElement) => host.matches(selector) && !host.closest(".blur-out, .page.leaving") && !(host.closest("#app") && document.querySelector(".unlock.onboarding"));
+const wanted = (host: HTMLElement) => host.matches(selector) && !host.closest(".blur-out") && !(host.closest("#app") && document.querySelector(".unlock.onboarding"));
 
 function sync() {
   pending = 0;
