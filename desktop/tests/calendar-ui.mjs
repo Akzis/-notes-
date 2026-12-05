@@ -45,6 +45,49 @@ try {
       results.push({theme, calendar:"pass", samples});
     } finally { await context.close(); }
   }
+  // Реальный выбор темы через меню настроек, без принудительного ?theme.
+  const context = await browser.newContext({ viewport: { width: 1200, height: 760 }, colorScheme: "light", locale: "ru-RU", recordVideo: { dir: out, size: { width: 1200, height: 760 } } });
+  try {
+    const page = await context.newPage();
+    await page.goto("http://127.0.0.1:1420/?section=settings");
+    const themeButton = page.locator('[data-menu="theme"]');
+    await themeButton.waitFor({state:"visible"});
+    const choose = async (label) => {
+      await themeButton.click();
+      await page.locator(".menu.shown").getByRole("menuitem", {name:label, exact:true}).click();
+    };
+    await choose("светлая");
+    await page.waitForTimeout(700);
+    for (const [label, target] of [["тёмная", 0], ["светлая", 255]]) {
+      await page.evaluate(() => {
+        window.themeSamples = [];
+        const start = performance.now();
+        const tick = t => {
+          window.themeSamples.push({t:t-start, color:getComputedStyle(document.body).backgroundColor});
+          if (t-start < 1100) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      await choose(label);
+      await page.waitForTimeout(1150);
+      const samples = await page.evaluate(() => window.themeSamples);
+      await writeFile(out + "/theme-" + target + ".json", JSON.stringify(samples));
+      const values = samples.map(s => Number(s.color.match(/[\\d.]+/)[0]));
+      assert(new Set(values.filter(v => v > 0 && v < 255)).size >= 3, "missing intermediate theme colors");
+      assert(Math.abs(values.at(-1)-target) <= 2, "wrong final theme color");
+      results.push({theme:label, frames:samples.length, maxFrameGap:Math.max(...samples.slice(1).map((s,i)=>s.t-samples[i].t))});
+      await page.screenshot({path:out + "/theme-" + target + ".png"});
+    }
+    await choose("тёмная");
+    await choose("светлая");
+    await choose("тёмная");
+    await page.waitForTimeout(750);
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+    await page.reload();
+    await themeButton.waitFor({state:"visible"});
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  } finally { await context.close(); }
+
 } finally {
   await writeFile(out + "/results.json", JSON.stringify(results, null, 2));
   await browser.close();
