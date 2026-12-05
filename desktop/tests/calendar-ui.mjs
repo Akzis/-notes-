@@ -72,7 +72,7 @@ try {
       await page.waitForTimeout(1150);
       const samples = await page.evaluate(() => window.themeSamples);
       await writeFile(out + "/theme-" + target + ".json", JSON.stringify(samples));
-      const values = samples.map(s => Number(s.color.match(/[\\d.]+/)[0]));
+      const values = samples.map(s => { const m = /^rgba?\(\s*([0-9.]+)/.exec(s.color); assert(m, `unexpected color: ${s.color}`); return Number(m[1]); });
       assert(new Set(values.filter(v => v > 0 && v < 255)).size >= 3, "missing intermediate theme colors");
       assert(Math.abs(values.at(-1)-target) <= 2, "wrong final theme color");
       results.push({theme:label, frames:samples.length, maxFrameGap:Math.max(...samples.slice(1).map((s,i)=>s.t-samples[i].t))});
