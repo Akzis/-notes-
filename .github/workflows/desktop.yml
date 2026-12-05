@@ -97,6 +97,51 @@ jobs:
           $cfg = "$env:APPDATA\ai.edinstvo.notes"
           New-Item -ItemType Directory -Force $cfg | Out-Null
           Set-Content -NoNewline -Encoding utf8NoBOM "$cfg\vault-path" $v
+      - name: Native window controls regression (#18)
+        run: |
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class NotesWindow {
+            [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+          }
+          '@
+          function Wait-State($predicate, $message) {
+            for ($i = 0; $i -lt 100; $i++) {
+              if (& $predicate) { return }
+              Start-Sleep -Milliseconds 200
+            }
+            throw $message
+          }
+          $p = Start-Process -FilePath target\release\notes-desktop.exe -PassThru
+          try {
+            Wait-State { $p.Refresh(); $p.MainWindowHandle -ne [IntPtr]::Zero } "main window not found"
+            $h = $p.MainWindowHandle
+            function Invoke-Caption($id) {
+              $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+              $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+              $button = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+              if ($null -eq $button -or -not $button.Current.IsEnabled -or $button.Current.IsOffscreen) { throw "caption button missing or unavailable: $id" }
+              $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            }
+            Invoke-Caption "Maximize"
+            Wait-State { [NotesWindow]::IsZoomed($h) } "maximize failed"
+            Invoke-Caption "Restore"
+            Wait-State { -not [NotesWindow]::IsZoomed($h) } "restore failed"
+            Invoke-Caption "Minimize"
+            Wait-State { [NotesWindow]::IsIconic($h) } "minimize failed"
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+            $root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+            Wait-State { -not [NotesWindow]::IsIconic($h) } "unminimize failed"
+            Invoke-Caption "Close"
+            Wait-State { $p.Refresh(); $p.HasExited -or $p.MainWindowHandle -eq [IntPtr]::Zero } "close failed"
+            Write-Output "native caption controls PASS"
+          } finally {
+            $p.Refresh()
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
       - name: Self-test
         run: |
           $env:NOTES_SELFTEST = "1"
