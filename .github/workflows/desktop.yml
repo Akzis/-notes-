@@ -87,7 +87,9 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci
       - run: npx tauri build --no-bundle
+        id: build_native
       - name: Test vault
+        id: test_vault
         run: |
           $v = "$env:RUNNER_TEMP\vault"
           New-Item -ItemType Directory -Force "$v\проекты" | Out-Null
@@ -171,6 +173,7 @@ jobs:
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
       - name: Self-test
+        if: ${{ !cancelled() && steps.build_native.outcome == 'success' && steps.test_vault.outcome == 'success' }}
         run: |
           $env:NOTES_SELFTEST = "1"
           $env:NOTES_SELFTEST_LOG = "$env:RUNNER_TEMP\selftest.log"
