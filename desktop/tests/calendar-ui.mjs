@@ -46,7 +46,10 @@ try {
     } finally { await context.close(); }
   }
   // Реальный выбор темы через меню настроек, без принудительного ?theme.
-  const context = await browser.newContext({ viewport: { width: 1200, height: 760 }, colorScheme: "light", locale: "ru-RU", recordVideo: { dir: out, size: { width: 1200, height: 760 } } });
+  const themeFailures = [];
+  for (const recording of [true, false]) {
+  const suffix = recording ? "" : "-no-video";
+  const context = await browser.newContext({ viewport: { width: 1200, height: 760 }, colorScheme: "light", locale: "ru-RU", ...(recording ? {recordVideo: { dir: out, size: { width: 1200, height: 760 } }} : {}) });
   try {
     const page = await context.newPage();
     await page.goto("http://127.0.0.1:1420/?section=settings");
@@ -81,14 +84,15 @@ try {
       }, target === 0 ? "dark" : "light");
       await item.click();
       const {samples, applyDelay} = await page.evaluate(() => window.themeMeasurement);
-      await writeFile(out + "/theme-timing-" + target + ".json", JSON.stringify({applyDelay,samples}));
+      await writeFile(out + "/theme-timing-" + target + suffix + ".json", JSON.stringify({applyDelay,samples}));
       assert(applyDelay !== null, "theme was not applied within 5 seconds");
-      await writeFile(out + "/theme-" + target + ".json", JSON.stringify(samples));
+      await writeFile(out + "/theme-" + target + suffix + ".json", JSON.stringify(samples));
       const values = samples.map(s => { const m = /^rgba?\(\s*([0-9.]+)/.exec(s.color); assert(m, `unexpected color: ${s.color}`); return Number(m[1]); });
-      assert(new Set(values.filter(v => v > 0 && v < 255)).size >= 3, "missing intermediate theme colors");
-      assert(Math.abs(values.at(-1)-target) <= 2, "wrong final theme color");
-      results.push({theme:label, applyDelay, frames:samples.length, maxFrameGap:Math.max(...samples.slice(1).map((s,i)=>s.t-samples[i].t))});
-      await page.screenshot({path:out + "/theme-" + target + ".png"});
+      const intermediate = new Set(values.filter(v => v > 0 && v < 255)).size;
+      if (intermediate < 3) themeFailures.push(`${suffix || "video"} ${label}: missing intermediate theme colors (${intermediate})`);
+      if (Math.abs(values.at(-1)-target) > 2) themeFailures.push(`${suffix || "video"} ${label}: wrong final theme color`);
+      results.push({theme:label, recording, intermediate, applyDelay, frames:samples.length, maxFrameGap:Math.max(...samples.slice(1).map((s,i)=>s.t-samples[i].t))});
+      await page.screenshot({path:out + "/theme-" + target + suffix + ".png"});
     }
     await choose("тёмная");
     await choose("светлая");
@@ -98,7 +102,11 @@ try {
     await page.reload();
     await themeButton.waitFor({state:"visible"});
     assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
-  } finally { await context.close(); }
+  } catch (error) { themeFailures.push(`${suffix || "video"}: ${error.message}`); }
+  finally { await context.close(); }
+  }
+  await writeFile(out + "/theme-failures.json", JSON.stringify(themeFailures, null, 2));
+  assert.equal(themeFailures.length, 0, themeFailures.join("\n"));
 
 } finally {
   await writeFile(out + "/results.json", JSON.stringify(results, null, 2));
