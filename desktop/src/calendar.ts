@@ -410,7 +410,9 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
       let minutes = task.minutes ?? 60;
       const grow = (e: PointerEvent) => {
         if (e.pointerId !== pointerId || !event.isConnected) return;
-        minutes = Math.max(15, Math.round(((e.clientY - top) / HOUR) * 4) * 15);
+        const next = Math.max(15, Math.round(((e.clientY - top) / HOUR) * 4) * 15);
+        if (next === minutes) return;
+        minutes = next;
         event.style.height = `${(minutes / 60) * HOUR - 2}px`;
         event.querySelector("small")!.textContent = `${task.time}–${hhmm(Math.min(toMin(task.time!) + minutes, 1439))}`;
       };
@@ -434,6 +436,7 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
       addEventListener("pointercancel", abort); addEventListener("blur", abort);
       return;
     }
+    down.preventDefault();
     const start = { x: down.clientX, y: down.clientY };
     // Где схватили событие — один раз, до сдвига: дальше его рамка уже едет вместе с мышью.
     const grab = timed ? down.clientY - event.getBoundingClientRect().top : 0;
@@ -453,9 +456,15 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
       const index = over.classList.contains("cal-col") ? cols.indexOf(over) : alls.indexOf(over);
       const day = cols[index]?.dataset.day;
       if (!day) { target = null; return; }
-      if (over.classList.contains("cal-allday-col")) { target = { day, minutes: null }; event.style.transform = ""; return; }
+      if (over.classList.contains("cal-allday-col")) {
+        if (target?.day === day && target.minutes === null) return;
+        target = { day, minutes: null };
+        event.style.transform = "";
+        return;
+      }
       const r = over.getBoundingClientRect();
       const minutes = Math.max(0, Math.min(Math.round(((e.clientY - grab - r.top) / HOUR) * 4) * 15, 24 * 60 - (task.minutes ?? 60)));
+      if (target?.day === day && target.minutes === minutes) return;
       target = { day, minutes };
       if (timed) {
         const home = event.parentElement!.getBoundingClientRect();
