@@ -214,10 +214,12 @@ jobs:
         run: |
           npm run dev -- --host 127.0.0.1 > vite-test.log 2>&1 &
           trap 'kill $! 2>/dev/null || true' EXIT
+          ready=0
           for i in {1..60}; do
-            if curl -fsS http://127.0.0.1:1420/ >/dev/null; then break; fi
+            if curl -fsS http://127.0.0.1:1420/ >/dev/null; then ready=1; break; fi
             sleep 1
           done
+          if [ "$ready" -ne 1 ]; then echo "vite dev server did not start within 60s"; cat vite-test.log; exit 1; fi
           node tests/calendar-ui.mjs
       - uses: actions/upload-artifact@v4
         if: always()
