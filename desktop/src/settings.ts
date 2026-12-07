@@ -378,13 +378,13 @@ export async function mountSettings(root: HTMLElement, sidebar: HTMLElement, hos
       if (await host.backend.exportIcs()) { b.textContent = "сохранено"; setTimeout(() => (b.textContent = "сохранить .ics"), 1600); }
     }
   });
-  sidebar.addEventListener("click", (e) => {
+  sidebar.onclick = (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-page]");
     if (!b || !root.isConnected) return;
     page = b.dataset.page as Page;
     blurIn(root);
     render();
-  });
+  };
   render();
   loadData();
 }

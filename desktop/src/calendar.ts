@@ -514,7 +514,7 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
   });
 
   // Календари слева: клик — показать или скрыть (только вид), «задачи сюда», «новый календарь».
-  sidebar.addEventListener("click", (e) => {
+  sidebar.onclick = (e) => {
     if (!root.isConnected) return;
     const el = e.target as HTMLElement;
     const here = el.closest<HTMLElement>("[data-tasks-here]");
@@ -528,7 +528,7 @@ export function mountCalendar(root: HTMLElement, sidebar: HTMLElement, host: Cal
       return;
     }
     if (el.closest("[data-cal='new-calendar']")) { adding = true; renderSidebar(); }
-  });
+  };
   root.tabIndex = -1;
   root.addEventListener("keydown", (e) => {
     if ((e.target as HTMLElement).closest("input")) return;
