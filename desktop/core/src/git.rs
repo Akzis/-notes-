@@ -89,7 +89,7 @@ impl History {
                 } else {
                     return None;
                 };
-                Some(Change { path: e.path()?.to_string(), kind })
+                Some(Change { path: e.path().ok()?.to_string(), kind })
             })
             .collect();
         out.sort_by(|a, b| a.path.cmp(&b.path));
@@ -180,8 +180,9 @@ pub fn is_github_https(url: &str) -> bool {
 /// Перед передачей с токеном: настоящие адреса fetch и push (после `insteadOf`/`pushInsteadOf`) —
 /// только GitHub по HTTPS. Иначе не отправляем ни токен, ни заметки.
 fn trusted(remote: &git2::Remote) -> Result<(), git2::Error> {
-    let urls = [remote.url(), remote.pushurl()];
-    if urls.iter().flatten().all(|u| is_github_https(u)) && remote.url().is_some() {
+    let url = remote.url().map_err(|_| git2::Error::from_str(UNTRUSTED))?;
+    let push = remote.pushurl().map_err(|_| git2::Error::from_str(UNTRUSTED))?;
+    if is_github_https(url) && push.is_none_or(is_github_https) {
         Ok(())
     } else {
         Err(git2::Error::from_str(UNTRUSTED))
@@ -198,7 +199,7 @@ impl History {
     }
 
     pub fn remote_url(&self) -> Option<String> {
-        self.repo.find_remote("origin").ok()?.url().map(str::to_string)
+        self.repo.find_remote("origin").ok()?.url().ok().map(str::to_string)
     }
 
     /// Есть ли коммиты, которых нет на сервере.

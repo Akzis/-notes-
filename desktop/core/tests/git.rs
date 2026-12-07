@@ -12,7 +12,7 @@ fn prepare_commits_and_messages() {
     assert_eq!(h.commit_count(), 1, "initial commit");
     assert!(dir.path().join(".gitignore").exists());
     let repo = git2::Repository::open(dir.path()).unwrap();
-    assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
+    assert_eq!(repo.head().unwrap().shorthand().ok(), Some("main"));
     let config = repo.config().unwrap().snapshot().unwrap();
     assert_eq!(config.get_str("user.name").unwrap(), "notes");
     assert!(!config.get_bool("core.autocrlf").unwrap());
