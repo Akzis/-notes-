@@ -445,7 +445,23 @@ export function bindMarkdown(root: HTMLElement, onText: (text: string) => void) 
   root.addEventListener("input", () => {
     const text = textOf(root);
     const hasBlocks = root.querySelector(".md-block") !== null;
-    if (!hasBlocks) {
+    if (hasBlocks) {
+      // Обновляем inline-форматирование в обычных строках, не трогая отрендеренные блоки (.md-block).
+      [...root.children].forEach((el) => {
+        if (!(el instanceof HTMLElement) || el.dataset.source !== undefined) return;
+        const raw = el.textContent ?? "";
+        if (raw.includes("\n")) return;
+        const wantHTML = lineHTML(raw);
+        const tmp = document.createElement("div");
+        tmp.innerHTML = wantHTML;
+        const next = tmp.firstElementChild as HTMLElement;
+        if (el.className.replace(/\s*active-line\b/, "") !== next.className || el.innerHTML !== next.innerHTML) {
+          const at = caret(root);
+          el.outerHTML = wantHTML;
+          if (at) place(root, at);
+        }
+      });
+    } else {
       const lines = text.split("\n");
       const tidy = root.childNodes.length === lines.length &&
         [...root.childNodes].every((n) => n.nodeName === "DIV" && !(n as HTMLElement).querySelector("div"));

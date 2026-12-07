@@ -123,10 +123,11 @@ export async function mountMcp(root: HTMLElement, sidebar: HTMLElement, host: Mc
     } else if (b.dataset.readonly !== undefined) {
       await host.setPrefs({ ...p, mcpReadOnly: !p.mcpReadOnly }); paint();
     } else if (b.dataset.clear !== undefined) {
-      await invoke("mcp_clear_log"); await load();
+      if (host.inTauri) await invoke("mcp_clear_log");
+      await load();
     } else if (b.dataset.install) {
       const s = SKILLS[Number(b.dataset.install)];
-      await invoke("mcp_install_skill", { agent, name: s.name, title: s.title, about: s.about, text: s.text }).catch(() => {});
+      if (host.inTauri) await invoke("mcp_install_skill", { agent, name: s.name, title: s.title, about: s.about, text: s.text }).catch(() => {});
       await load();
     }
   };
