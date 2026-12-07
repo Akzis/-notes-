@@ -155,9 +155,11 @@ new ResizeObserver(() => {
   });
 }).observe(app);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-  // Системная смена темы — тоже наплывом, как ThemeCrossfade на маке.
-  animateTheme();
-  paintSlats(); applyPrefs(prefs);
+  // Системная смена темы — тоже наплывом, как ThemeCrossfade на маке (только если выбрана системная тема).
+  if (!forced && prefs.theme !== "light" && prefs.theme !== "dark") {
+    animateTheme();
+    applyPrefs(prefs);
+  }
 });
 
 // ——— шапка ———
@@ -652,7 +654,10 @@ function animateTheme() {
   // Commit transition styles before changing the color tokens.
   void getComputedStyle(document.body).backgroundColor;
   clearTimeout(themeTimer);
-  themeTimer = window.setTimeout(() => root.classList.remove("theming"), 600);
+  themeTimer = window.setTimeout(() => {
+    root.classList.remove("theming");
+    refreshGlass();
+  }, 600);
 }
 function applyPrefs(next: Prefs) {
   const root = document.documentElement;

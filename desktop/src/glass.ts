@@ -70,7 +70,8 @@ function schedule() { pending ||= requestAnimationFrame(sync); }
 // Пересчитываем линзы на кадрах только пока движется их контейнер.
 function followMotion() {
   motionFrame = 0;
-  const moving = document.getAnimations().some(animation => {
+  const theming = document.documentElement.classList.contains("theming");
+  const moving = theming || document.getAnimations().some(animation => {
     const effect = animation.effect;
     if (!(effect instanceof KeyframeEffect) || !(effect.target instanceof Element)) return false;
     const geometry = ["transform", "translate", "scale", "rotate", "width", "height", "left", "top"];
@@ -79,6 +80,7 @@ function followMotion() {
     return [...surfaces.keys()].some(host => target === host || target.contains(host));
   });
   if (!moving) return;
+  if (theming) paintPageColor();
   for (const { surface } of surfaces.values()) surface.invalidate();
   motionFrame = requestAnimationFrame(followMotion);
 }
