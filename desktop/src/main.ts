@@ -709,6 +709,14 @@ app.addEventListener("click", async (e) => {
   if (!el) return;
   if (el.dataset.tagFilter) {
     state.activeTag = state.activeTag === el.dataset.tagFilter ? null : el.dataset.tagFilter;
+    if (state.activeTag && state.tree) {
+      const notesToIndex: Note[] = [];
+      const walk = (f: Folder) => { notesToIndex.push(...f.notes); f.folders.forEach(walk); };
+      walk(state.tree);
+      await Promise.all(notesToIndex.filter((n) => !noteTagsCache.has(n.path)).slice(0, 120).map(async (n) => {
+        try { noteTagsCache.set(n.path, parseNoteTags(await backend.read(n.path))); } catch { /* ignore */ }
+      }));
+    }
     lastKey = "";
     render();
     return;
