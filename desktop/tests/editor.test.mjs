@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorHTML, renderMermaidSVG } from "../src/editor.ts";
-import { compareSemver, isSafeGithubReleaseUrl, parseReleaseResponse } from "../src/updates.ts";
+import { compareSemver, isSafeGithubReleaseUrl, parseReleaseResponse, selectReleaseAsset } from "../src/updates.ts";
 
 test("formats inline markdown without losing raw syntax", () => {
   const html = editorHTML("# Заголовок\nОбычный **жирный**, *курсив*, `код` и ~~старое~~.");
@@ -115,15 +115,22 @@ test("GitHub Releases SemVer comparison and safety validation (#77)", () => {
   assert.equal(parseReleaseResponse("2.0.0-rc.1", { tag_name: "v2.0.0-rc.2", prerelease: true, draft: false }).status, "up-to-date");
   assert.equal(parseReleaseResponse("2.0.0-rc.1", { tag_name: "v2.1.0", prerelease: false, draft: true }).status, "up-to-date");
 
-  // Стабильный релиз новее текущей версии
+  // Стабильный релиз новее текущей версии + подбор установщика под ОС
+  const assets = [
+    { name: "notes_2.0.0_aarch64.dmg", browser_download_url: "https://github.com/EdinstvoAI/-notes-/releases/download/v2.0.0/notes_2.0.0_aarch64.dmg", size: 26214400 },
+    { name: "notes_2.0.0_x64-setup.exe", browser_download_url: "https://github.com/EdinstvoAI/-notes-/releases/download/v2.0.0/notes_2.0.0_x64-setup.exe", size: 22020096 },
+  ];
   const avail = parseReleaseResponse("2.0.0-rc.1", {
     tag_name: "v2.0.0",
     prerelease: false,
     draft: false,
     html_url: "https://github.com/EdinstvoAI/-notes-/releases/tag/v2.0.0",
-  });
+    assets,
+  }, Date.now(), "macos");
   assert.equal(avail.status, "available");
   assert.equal(avail.latestVersion, "2.0.0");
+  assert.equal(avail.asset?.name, "notes_2.0.0_aarch64.dmg");
+  assert.equal(selectReleaseAsset(assets, "windows")?.name, "notes_2.0.0_x64-setup.exe");
 
   // Некорректный ответ API даёт нейтральный статус error, а не ложное обновление
   assert.equal(parseReleaseResponse("2.0.0", null).status, "error");

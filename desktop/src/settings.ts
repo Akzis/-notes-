@@ -9,7 +9,7 @@ import { choosePin, lockApi, type LockState } from "./lock";
 import { os, hello } from "./platform";
 import { blurIn } from "./motion";
 import { showMenu } from "./menu";
-import { APP_LINKS, APP_VERSION, checkForUpdates, type UpdateCheckResult } from "./updates";
+import { APP_LINKS, APP_VERSION, checkForUpdates, formatAssetSize, type UpdateCheckResult } from "./updates";
 
 type Page = "general" | "sync" | "search" | "templates" | "calendar" | "dictation" | "lock" | "about";
 // Порядок, подписи и значки — как NotesModel.SettingsPage и subtitle(_:) на маке.
@@ -183,10 +183,11 @@ export async function mountSettings(root: HTMLElement, sidebar: HTMLElement, hos
               : updateState.status === "up-to-date"
                 ? "установлена актуальная версия"
                 : "не удалось проверить обновления";
+        const dlLabel = updateState?.asset ? `скачать${updateState.asset.sizeBytes ? ` (${formatAssetSize(updateState.asset.sizeBytes)})` : ""}` : "";
         const statusAct = checkingUpdates
           ? later("проверяем…")
           : updateState?.status === "available"
-            ? `<div style="display:flex;gap:8px;align-items:center">${pill("update-open", "посмотреть обновление")}${pill("update-check", "проверить")}</div>`
+            ? `<div style="display:flex;gap:8px;align-items:center">${dlLabel ? pill("update-download", dlLabel) : ""}${pill("update-open", "посмотреть релиз")}${pill("update-check", "проверить")}</div>`
             : pill("update-check", "проверить сейчас");
         return row("установленная версия", "notes для " + os("Windows", "macOS"), granted(`v${esc(APP_VERSION)}`))
           + row("обновления", statusDesc, statusAct)
@@ -457,6 +458,9 @@ export async function mountSettings(root: HTMLElement, sidebar: HTMLElement, hos
       if (await host.backend.exportIcs()) { b.textContent = "сохранено"; setTimeout(() => (b.textContent = "сохранить .ics"), 1600); }
     } else if (b.dataset.set === "update-check") {
       runUpdateCheck(true);
+    } else if (b.dataset.set === "update-download") {
+      const url = updateState?.asset?.downloadUrl ?? updateState?.releaseUrl ?? APP_LINKS.releases;
+      await host.backend.openGithub(url);
     } else if (b.dataset.set === "update-open") {
       await host.backend.openGithub(updateState?.releaseUrl ?? APP_LINKS.releases);
     } else if (b.dataset.set?.startsWith("link:")) {

@@ -22,11 +22,18 @@ export interface ParsedSemver {
   prerelease: string[];
 }
 
+export interface ReleaseAssetInfo {
+  name: string;
+  downloadUrl: string;
+  sizeBytes: number;
+}
+
 export interface UpdateCheckResult {
   status: "available" | "up-to-date" | "error";
   currentVersion: string;
   latestVersion?: string;
   releaseUrl?: string;
+  asset?: ReleaseAssetInfo;
   checkedAt: number;
 }
 
@@ -91,8 +98,38 @@ export function isSafeGithubReleaseUrl(url: string): boolean {
   }
 }
 
+/** Выбирает подходящий установщик (.dmg для macOS, -setup.exe/.exe для Windows) из assets релиза (#77). */
+export function selectReleaseAsset(rawAssets: unknown, platform: "macos" | "windows"): ReleaseAssetInfo | undefined {
+  if (!Array.isArray(rawAssets)) return undefined;
+  const candidates = rawAssets
+    .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
+    .map((a) => ({
+      name: typeof a.name === "string" ? a.name : "",
+      downloadUrl: typeof a.browser_download_url === "string" ? a.browser_download_url : "",
+      sizeBytes: typeof a.size === "number" ? a.size : 0,
+    }))
+    .filter((a) => a.name && isSafeGithubReleaseUrl(a.downloadUrl));
+  if (platform === "macos") {
+    return candidates.find((a) => /\.dmg$/i.test(a.name));
+  }
+  return candidates.find((a) => /-setup\.exe$/i.test(a.name))
+    ?? candidates.find((a) => /\.exe$/i.test(a.name))
+    ?? candidates.find((a) => /\.msi$/i.test(a.name));
+}
+
+export function formatAssetSize(bytes: number): string {
+  if (!bytes || bytes <= 0) return "";
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(1)} МБ`;
+}
+
 /** Разбирает ответ GET /repos/EdinstvoAI/-notes-/releases/latest без ложных срабатываний. */
-export function parseReleaseResponse(currentVersion: string, data: unknown, now = Date.now()): UpdateCheckResult {
+export function parseReleaseResponse(
+  currentVersion: string,
+  data: unknown,
+  now = Date.now(),
+  platform?: "macos" | "windows",
+): UpdateCheckResult {
   if (!data || typeof data !== "object") {
     return { status: "error", currentVersion, checkedAt: now };
   }
@@ -107,10 +144,12 @@ export function parseReleaseResponse(currentVersion: string, data: unknown, now 
   const latest = tag.replace(/^v/i, "");
   const rawUrl = typeof obj.html_url === "string" ? obj.html_url : "";
   const releaseUrl = isSafeGithubReleaseUrl(rawUrl) ? rawUrl : APP_LINKS.releases;
+  const detectedPlatform = platform ?? (typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent || "") ? "windows" : "macos");
+  const asset = selectReleaseAsset(obj.assets, detectedPlatform);
   if (compareSemver(latest, currentVersion) > 0) {
-    return { status: "available", currentVersion, latestVersion: latest, releaseUrl, checkedAt: now };
+    return { status: "available", currentVersion, latestVersion: latest, releaseUrl, asset, checkedAt: now };
   }
-  return { status: "up-to-date", currentVersion, latestVersion: latest, releaseUrl, checkedAt: now };
+  return { status: "up-to-date", currentVersion, latestVersion: latest, releaseUrl, asset, checkedAt: now };
 }
 
 export function isVersionDismissed(version: string): boolean {
