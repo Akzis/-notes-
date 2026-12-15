@@ -262,12 +262,17 @@ function findFolder(path: string, node = state.tree): Folder | null {
   return null;
 }
 
+// Служебные корневые папки других разделов в дереве и обзоре «Заметок» не показываем.
+const SERVICE_FOLDERS = new Set(["виджеты", "доски", "презентации", "расшифровки", "шаблоны", "разделы"]);
+const isServiceFolder = (f: Folder, depth: number) => depth === 0 && SERVICE_FOLDERS.has(f.name.trim().toLowerCase());
+
 function rows(folder: Folder, depth: number): string {
   const pad = 8 + depth * 18;
   let html = state.naming === folder.path
     ? `<label class="row naming" style="padding-left:${pad}px">${icon("folder")}<input class="new-folder" placeholder="новая папка" spellcheck="false"></label>`
     : "";
   for (const f of folder.folders) {
+    if (isServiceFolder(f, depth)) continue;
     const selected = state.selection.kind === "folder" && state.selection.path === f.path;
     html += `<button class="row${selected ? " selected" : ""}" style="padding-left:${pad}px" data-folder="${esc(f.path)}">
       ${icon("folder")}<span>${esc(f.name)}</span></button>`;
@@ -349,13 +354,17 @@ const folderSvg = `<svg viewBox="0 0 184 133" aria-hidden="true"><path fill="cur
 
 function overviewHTML(folder: Folder): string {
   const root = folder.path === "";
+  const visibleFolders = root ? folder.folders.filter((f) => !isServiceFolder(f, 0)) : folder.folders;
+  const visibleNoteCount = root
+    ? folder.notes.length + visibleFolders.reduce((sum, f) => sum + f.note_count, 0)
+    : folder.note_count;
   return `<div class="overview overview-fixed">
     <header class="overview-head">
       <h1>${root ? "все заметки" : esc(folder.name)}</h1>
-      <div class="counts">${folder.folders.length} ${plural(folder.folders.length, "папка", "папки", "папок")} | ${folder.note_count} ${plural(folder.note_count, "заметка", "заметки", "заметок")}</div>
+      <div class="counts">${visibleFolders.length} ${plural(visibleFolders.length, "папка", "папки", "папок")} | ${visibleNoteCount} ${plural(visibleNoteCount, "заметка", "заметки", "заметок")}</div>
     </header>
     <div class="overview-scroll">
-      <div class="cards">${folder.folders.map((f) => `
+      <div class="cards">${visibleFolders.map((f) => `
         <button class="card" data-folder="${esc(f.path)}">${folderSvg}<b>${esc(f.name)}</b>
           <small>${f.note_count} ${plural(f.note_count, "заметка", "заметки", "заметок")}</small></button>`).join("")}
         <button class="card new-card" data-new-folder="${esc(folder.path)}">${folderSvg}${icon("plus", 24)}<b>новая папка</b></button>
