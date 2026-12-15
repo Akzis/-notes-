@@ -298,19 +298,31 @@ function renderSidebar() {
     const input = sidebar.querySelector<HTMLInputElement>(".new-folder");
     if (input) {
       input.focus();
+      let finished = false;
       const done = async (create: boolean) => {
+        if (finished) return;
+        finished = true;
         const parent = state.naming;
         state.naming = null;
         if (create && parent !== null && input.value.trim()) {
-          const path = await backend.createFolder(parent, input.value);
-          undoable("новая папка", () => backend.trash(path));
-          state.tree = await backend.tree();
-          if (parent) state.expanded.add(parent);
-          state.selection = { kind: "folder", path };
-          render();
-        } else renderSidebar();
+          try {
+            const path = await backend.createFolder(parent, input.value.trim());
+            undoable("новая папка", () => backend.trash(path));
+            state.tree = await backend.tree();
+            if (parent) state.expanded.add(parent);
+            state.selection = { kind: "folder", path };
+            render();
+            return;
+          } catch (e) {
+            toast(`не удалось создать папку: ${e}`);
+          }
+        }
+        renderSidebar();
       };
-      input.addEventListener("keydown", (e) => { if (e.key === "Enter") void done(true); if (e.key === "Escape") void done(false); });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); void done(true); }
+        if (e.key === "Escape") { e.preventDefault(); void done(false); }
+      });
       input.addEventListener("blur", () => void done(true), { once: true });
     }
   } else if (state.section === "tasks") {
