@@ -101,17 +101,17 @@ test("renders GFM tables and LaTeX math in presentation slides (#54, #56)", () =
   assert.match(html, />42</);
 });
 
-test("tags system parses, updates, renames note tags and remaps moved folder tags (#74)", () => {
-  const md = "# Заметка\nТекст про #учёба и #проект (но не цвет #ffffff).";
-  assert.deepEqual(parseNoteTags(md), ["учёба", "проект"]);
+test("tags system stores explicit note tags only (no auto-tags) and remaps moved folder tags (#74)", () => {
+  const md = "# Заметка\nТекст про #учёба и #проект — автотеги не должны появляться.";
+  assert.deepEqual(parseNoteTags(md), []);
 
   const withFm = setNoteTags(md, ["учёба", "важное"]);
   assert.match(withFm, /^---\ntags: \[учёба, важное\]\n---/);
-  assert.ok(parseNoteTags(withFm).includes("важное"));
+  assert.deepEqual(parseNoteTags(withFm), ["учёба", "важное"]);
 
   const renamed = renameTagInMarkdown(withFm, "учёба", "курс");
-  assert.ok(parseNoteTags(renamed).includes("курс"));
-  assert.ok(!parseNoteTags(renamed).includes("учёба"));
+  assert.deepEqual(parseNoteTags(renamed), ["курс", "важное"]);
+  assert.match(renamed, /#учёба/); // текст заметки не трогается
 
   const remapped = remapFolderTags({ "Проекты": ["работа"], "Проекты/Дизайн": ["ui"] }, "Проекты", "Архив/Проекты");
   assert.deepEqual(remapped["Архив/Проекты"], ["работа"]);
