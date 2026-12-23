@@ -5,6 +5,7 @@ import { buildPdfDocumentHtml } from "../src/pdf.ts";
 import { matchShortcut, modHint, isEditableTarget } from "../src/hotkeys.ts";
 import { describeCalendarAccess } from "../src/calendar-status.ts";
 import { isReservedRootFolderName, isServiceRootFolder, reservedFolderWarning } from "../src/service-folders.ts";
+import { canMovePath } from "../src/drag.ts";
 
 test("formats inline markdown without losing raw syntax", () => {
   const html = editorHTML("# Заголовок\nОбычный **жирный**, *курсив*, `код` и ~~старое~~.");
@@ -170,4 +171,13 @@ test("service folders are hidden only at vault root and protected from silent ov
   assert.equal(isReservedRootFolderName("", "Доски"), true);
   assert.equal(isReservedRootFolderName("Проекты", "виджеты"), false);
   assert.match(reservedFolderWarning("виджеты"), /зарезервировано/);
+});
+
+test("canMovePath blocks cyclic folder moves and same-parent no-ops (#75)", () => {
+  assert.equal(canMovePath("Проекты/план.md", "Работа"), true);
+  assert.equal(canMovePath("Проекты/план.md", ""), true);
+  assert.equal(canMovePath("Проекты/план.md", "Проекты"), false);
+  assert.equal(canMovePath("Проекты", "Проекты"), false);
+  assert.equal(canMovePath("Проекты", "Проекты/Дизайн"), false);
+  assert.equal(canMovePath("Проекты/Дизайн", "Архив"), true);
 });
