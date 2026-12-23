@@ -4,6 +4,7 @@ import { editorHTML, renderMermaidSVG } from "../src/editor.ts";
 import { buildPdfDocumentHtml } from "../src/pdf.ts";
 import { matchShortcut, modHint, isEditableTarget } from "../src/hotkeys.ts";
 import { describeCalendarAccess } from "../src/calendar-status.ts";
+import { isReservedRootFolderName, isServiceRootFolder, reservedFolderWarning } from "../src/service-folders.ts";
 
 test("formats inline markdown without losing raw syntax", () => {
   const html = editorHTML("# Заголовок\nОбычный **жирный**, *курсив*, `код` и ~~старое~~.");
@@ -103,7 +104,6 @@ test("renders GFM tables and LaTeX math in presentation slides (#54, #56)", () =
   assert.match(html, />42</);
 });
 
-<<<<<<< HEAD
 test("buildPdfDocumentHtml strips contenteditable and warns on embedded widgets (#76)", () => {
   const md = [
     "# Отчёт за квартал",
@@ -158,4 +158,16 @@ test("describeCalendarAccess reports accurate status for macOS and Windows (#63)
   const macErr = describeCalendarAccess(true, null, true);
   assert.equal(macErr.badgeKind, "retry");
   assert.equal(macErr.actionId, "calendar-retry");
+});
+
+test("service folders are hidden only at vault root and protected from silent overwrite/disappearance", () => {
+  assert.equal(isServiceRootFolder("виджеты", 0), true);
+  assert.equal(isServiceRootFolder("Виджеты", 0), true);
+  assert.equal(isServiceRootFolder("виджеты", 1), false); // подпапка Проекты/виджеты видна
+  assert.equal(isServiceRootFolder("Проекты", 0), false);
+
+  assert.equal(isReservedRootFolderName("", "виджеты"), true);
+  assert.equal(isReservedRootFolderName("", "Доски"), true);
+  assert.equal(isReservedRootFolderName("Проекты", "виджеты"), false);
+  assert.match(reservedFolderWarning("виджеты"), /зарезервировано/);
 });
