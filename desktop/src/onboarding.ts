@@ -112,22 +112,38 @@ export async function runOnboarding(backend: Api): Promise<Folder> {
       }[step]();
     };
 
+    let busy = false;
     const go = async (to: string) => {
+      if (busy) return;
+      busy = true;
       extra = "";
       try {
         if (to === "pick" || to === "create") {
           if (to === "pick") tree = await backend.pickVault();
           else {
-            // Как на маке: окно сохранения, имя по умолчанию «notes», папка создаётся там.
+            // На macOS `defaultPath: "notes"` без папки мог указывать на read-only корень приложения;
+            // задаём путь в Документах и нормализуем file:// URI, если его вернул NSSavePanel (#78).
             const { save } = await import("@tauri-apps/plugin-dialog");
-            const path = await save({ defaultPath: "notes", title: "Новая папка для заметок. Обычные файлы, открываются любым редактором." });
+            let defaultPath = "notes";
+            try {
+              const { documentDir, join } = await import("@tauri-apps/api/path");
+              defaultPath = await join(await documentDir(), "notes");
+            } catch { /* fallback */ }
+            const raw = await save({ defaultPath, title: "Новая папка для заметок. Обычные файлы, открываются любым редактором." });
+            let path: string | null = null;
+            if (typeof raw === "string" && raw.trim()) {
+              const trimmed = raw.trim();
+              path = /^file:\/\//i.test(trimmed)
+                ? decodeURIComponent(trimmed.replace(/^file:\/\//i, ""))
+                : trimmed;
+            }
             tree = path ? await invoke<Folder>("create_vault_at", { path }) : null;
           }
           if (!tree) return;
-          // Папка уже git-репозиторий — не предлагаем «инициализировать»: открываем его как есть
-          // (история и .gitignore не трогаются), а с готовым github — сразу к моделям.
-          if ((await backend.gitStatus()).repo) {
-            await backend.gitEnable();
+          // Папка уже создана и открыта: ошибка проверки gitStatus не должна сбрасывать шаг обратно на «создать папку» (#78).
+          const git = await backend.gitStatus().catch(() => ({ repo: false }));
+          if (git.repo) {
+            await backend.gitEnable().catch(() => {});
             const gh = await backend.githubStatus().catch(() => null);
             step = gh?.signed_in && gh.remote ? "models" : "github";
           } else step = "git";
@@ -186,6 +202,8 @@ export async function runOnboarding(backend: Api): Promise<Folder> {
         } else step = to as Step;
       } catch (e) {
         if (String(e) !== "cancelled") extra = String(e);
+      } finally {
+        busy = false;
       }
       render();
     };

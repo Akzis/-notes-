@@ -1,41 +1,48 @@
 # Changelog
 
-## 2.0.0 — 2026-12-10
+## 2.0.1 — 2026-12-23
 
-### Platform
-- macOS and Windows now share the Tauri 2 application codebase and Edinstvo Glass interface.
+Bugfix and security maintenance release on top of 2.0.0.
 
-### Notes
-- Markdown formatting, tables, Mermaid, HTML widgets, inline LaTeX and parametric documents.
-- Boards and Slides for diagrams and presentations.
-- Local widget library, image comparison and PDF export.
-- Undo for note edits, file actions and task check-offs.
+### Fixes and security
+- Native PDF export via Tauri `print_page` (`window.print()`) on macOS and Windows with improved print contrast (#76, #108).
+- Hide service root folders (`виджеты`, `доски`, `презентации`, `расшифровки`, `шаблоны`, `разделы`) in the notes sidebar and guard against name collisions.
+- Cross-platform hotkeys (#68) and smoother Windows animations (#69).
+- Apple Calendar permission status and request flow in Settings (#63).
+- Safe security audit fixes F-01..F-05 (#73).
+- Hardened macOS DMG GitHub Actions runner (#62).
 
-### Sync
-- Version browsing, file-level revert, full-vault restore and a graph view.
-- GitHub device-code sign-in with credentials in platform secure storage.
-- Conflict copies preserve both versions.
+## 2.0.0 — 2026-12-11
 
-### Search
-- One search for notes, tasks, calendar events, videos and transcript text.
-- Semantic search with multilingual-e5-small.
+Release for `<notes>` 2.0 on macOS (Apple Silicon) and Windows (x64) from one shared Rust + Tauri codebase. Plain Markdown files in a folder you own, git history, on-device speech recognition, boards, presentations, widgets, formulas, and PDF export.
 
-### Dictation
-- On-device GigaAM v3 and Whisper recognition.
-- Clipboard copy or paste into the focused field.
+### Notes and Markdown
+- Graphical cell-by-cell table editing right inside notes (`+`/`−` row and column, `Enter` navigation) while keeping pure GFM Markdown on disk.
+- Offline LaTeX math rendering (`$...$` and `$$...$$`) to native MathML across notes, boards, slides, and PDF export.
+- Parametric documents (`params` blocks + `{{var}}` / `{{= expr}}` with `SUM`, `AVG`, `MIN`, `MAX`, `ROUND`, `ABS`, `IF`, `SQRT` and cycle detection, no `eval`).
+- Interactive image comparison mode on hover over any note image (slider, opacity, side-by-side).
+- Fixed note and folder header with full-height blur gradient fade while scrolling.
+- Vector PDF export for notes and presentations via File menu, sidebar right-click, or `⌘⇧E` / `Ctrl+Shift+E`.
 
-### Tasks and calendar
-- Markdown task lines become calendar tasks.
-- Apple Calendar integration and `.ics` export.
+### Boards, Presentations, and Widgets
+- Infinite Boards stored in `доски/*.md` with freehand markers, sticky notes, cards, connectors, color palette, comment pins, LaTeX math, widgets, and pages.
+- 16:9 Presentations stored in `презентации/*.md` with wireframe layout templates, GFM tables, static HTML widgets, widget library picker, and PDF export.
+- Local HTML Widgets library (`виджеты/*.md`) with offline CSP sandbox, built-in `<notes>` design tokens & `.n-*` UI classes, light/dark theme adaptation, and 4 MCP tools (`list_widgets`, `read_widget`, `create_widget`, `insert_widget`).
 
-### Video and audio
-- Local GigaAM or Whisper transcription.
-- Speaker renaming, Markdown transcripts and `.srt` export.
+### Performance, Launch, and Installers
+- 52% smaller initial JS bundle (`main.js` 238 KB → 114 KB) via lazy-loaded sections and parallel IPC startup.
+- Eliminated WebGL glass context churn on sheet controls and CPU blur in loops: 60 fps search (`⌘K`), section transitions, and full launch animation.
+- Rust release profile with thin LTO (`notes.app` reduced from 55 MiB to 50 MiB).
+- Branded macOS `.dmg` (matching native `<notes>` artwork) and branded Russian/English Windows NSIS `.exe` installer.
+- Native Retina `@2x` template `<n>` menu bar icon on macOS.
 
-### Privacy
-- Local password, 2FA and secret storage outside the vault.
-- PIN, Touch ID or Windows Hello.
-- MCP access for Claude Code, Codex and Cursor.
+### Permissions and dictation
+- Show Apple Calendar permission state in Settings and provide the system prompt or a direct route to System Settings after an earlier denial.
+- Show microphone permission state on macOS and the Windows privacy settings route; surface recording failures in the app.
+
+### Downloads
+- Apple Silicon macOS: `.dmg`.
+- Windows x64: `.exe`.
 
 ## 1.1.4-beta — 2026-11-25
 

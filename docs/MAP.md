@@ -99,6 +99,9 @@
 - `desktop/src-tauri/native/MacBridge.swift` — системные API Apple за C ABI.
 - `desktop/src-tauri/src/platform/macos.rs` — безопасная граница Rust/Swift и освобождение ответа.
 - `desktop/src-tauri/src/intelligence.rs` — команды Foundation Models с проверкой параллельной правки.
+- `desktop/src-tauri/Entitlements.plist` — доступ к календарям для EventKit при подписании приложения.
+- `desktop/src-tauri/src/platform/calendar.rs` — системный статус доступа, EventKit календари/события и синхронизация задач.
+- `desktop/src-tauri/src/platform/microphone.rs` — статус TCC-доступа к микрофону macOS и переход в настройки после отказа.
 
 - `desktop/src-tauri/tauri.windows.conf.json` — рамка Windows и оформление NSIS.
 - `desktop/src-tauri/icons/installer-header.bmp` — шапка NSIS 150×57 из графики приложения.
@@ -109,4 +112,7 @@
 - `desktop/src/params.ts` — параметрические документы (`params` + `{{= формула}}`) с безопасным парсером и защитой от циклов (#51).
 - `desktop/src/widgets.ts` — раздел «виджеты» и локальная библиотека HTML-виджетов в `виджеты/*.md` с песочницей CSP (#55).
 - `desktop/src/pdf.ts` — локальный предпросмотр и векторный экспорт заметок и презентаций в PDF (#50).
+- `desktop/src/hotkeys.ts` — кроссплатформенная обработка горячих клавиш для Windows и macOS с поддержкой любых раскладок (#68).
+- `desktop/src/calendar-status.ts` — платформенно-корректное описание статуса доступа к календарю на macOS и Windows (#63).
+- `desktop/src/service-folders.ts` — список служебных корневых папок разделов и защита от создания/переноса пользовательской папки с зарезервированным именем в корень.
 - `desktop/tests/ui-tour.py` — сквозной UI-тур macOS/Windows от онбординга по всем разделам (скриншоты и видео).

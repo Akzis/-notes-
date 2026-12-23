@@ -4,6 +4,7 @@
 import { api, type Api, type Folder, type Note } from "./api";
 import { os } from "./platform";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { lockApi, showUnlock } from "./lock";
 import { blurIn, leaving } from "./motion";
 export type { Note };
@@ -12,6 +13,8 @@ import { drawSlats, startLaunchScene } from "./slats";
 import { startGlass, refreshGlass } from "./glass";
 import { bindMarkdown, editorHTML, setWidgetResolver } from "./editor";
 import { closeSearch, openSearch, searchShown } from "./search";
+import { isEditableTarget, matchShortcut } from "./hotkeys";
+import { isReservedRootFolderName, isServiceRootFolder, reservedFolderWarning } from "./service-folders";
 import { showMenu, type MenuItem } from "./menu";
 import { enableDrag, enableFileDrop, type DragHost } from "./drag";
 import type { WidgetDef } from "./widgets";
@@ -267,6 +270,7 @@ function rows(folder: Folder, depth: number): string {
     ? `<label class="row naming" style="padding-left:${pad}px">${icon("folder")}<input class="new-folder" placeholder="новая папка" spellcheck="false"></label>`
     : "";
   for (const f of folder.folders) {
+    if (isServiceRootFolder(f.name, depth)) continue;
     const selected = state.selection.kind === "folder" && state.selection.path === f.path;
     html += `<button class="row${selected ? " selected" : ""}" style="padding-left:${pad}px" data-folder="${esc(f.path)}">
       ${icon("folder")}<span>${esc(f.name)}</span></button>`;
@@ -297,19 +301,37 @@ function renderSidebar() {
     const input = sidebar.querySelector<HTMLInputElement>(".new-folder");
     if (input) {
       input.focus();
+      let finished = false;
       const done = async (create: boolean) => {
+        if (finished) return;
+        finished = true;
         const parent = state.naming;
         state.naming = null;
         if (create && parent !== null && input.value.trim()) {
-          const path = await backend.createFolder(parent, input.value);
-          undoable("новая папка", () => backend.trash(path));
-          state.tree = await backend.tree();
-          if (parent) state.expanded.add(parent);
-          state.selection = { kind: "folder", path };
-          render();
-        } else renderSidebar();
+          const folderName = input.value.trim();
+          if (isReservedRootFolderName(parent, folderName)) {
+            toast(reservedFolderWarning(folderName));
+            renderSidebar();
+            return;
+          }
+          try {
+            const path = await backend.createFolder(parent, folderName);
+            undoable("новая папка", () => backend.trash(path));
+            state.tree = await backend.tree();
+            if (parent) state.expanded.add(parent);
+            state.selection = { kind: "folder", path };
+            render();
+            return;
+          } catch (e) {
+            toast(`не удалось создать папку: ${e}`);
+          }
+        }
+        renderSidebar();
       };
-      input.addEventListener("keydown", (e) => { if (e.key === "Enter") void done(true); if (e.key === "Escape") void done(false); });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); void done(true); }
+        if (e.key === "Escape") { e.preventDefault(); void done(false); }
+      });
       input.addEventListener("blur", () => void done(true), { once: true });
     }
   } else if (state.section === "tasks") {
@@ -348,13 +370,17 @@ const folderSvg = `<svg viewBox="0 0 184 133" aria-hidden="true"><path fill="cur
 
 function overviewHTML(folder: Folder): string {
   const root = folder.path === "";
+  const visibleFolders = root ? folder.folders.filter((f) => !isServiceRootFolder(f.name, 0)) : folder.folders;
+  const visibleNoteCount = root
+    ? folder.notes.length + visibleFolders.reduce((sum, f) => sum + f.note_count, 0)
+    : folder.note_count;
   return `<div class="overview overview-fixed">
     <header class="overview-head">
       <h1>${root ? "все заметки" : esc(folder.name)}</h1>
-      <div class="counts">${folder.folders.length} ${plural(folder.folders.length, "папка", "папки", "папок")} | ${folder.note_count} ${plural(folder.note_count, "заметка", "заметки", "заметок")}</div>
+      <div class="counts">${visibleFolders.length} ${plural(visibleFolders.length, "папка", "папки", "папок")} | ${visibleNoteCount} ${plural(visibleNoteCount, "заметка", "заметки", "заметок")}</div>
     </header>
     <div class="overview-scroll">
-      <div class="cards">${folder.folders.map((f) => `
+      <div class="cards">${visibleFolders.map((f) => `
         <button class="card" data-folder="${esc(f.path)}">${folderSvg}<b>${esc(f.name)}</b>
           <small>${f.note_count} ${plural(f.note_count, "заметка", "заметки", "заметок")}</small></button>`).join("")}
         <button class="card new-card" data-new-folder="${esc(folder.path)}">${folderSvg}${icon("plus", 24)}<b>новая папка</b></button>
@@ -1029,6 +1055,11 @@ app.addEventListener("contextmenu", (e) => {
 const rebase = (p: string, from: string, to: string) => (under(p, from) ? to + p.slice(from.length) : p);
 const dragHost: DragHost = {
   async move(path, folder) {
+    const baseName = path.split("/").pop() ?? "";
+    if (!baseName.toLowerCase().endsWith(".md") && isReservedRootFolderName(folder, baseName)) {
+      toast(reservedFolderWarning(baseName));
+      return;
+    }
     const to = await backend.moveInto(path, folder);
     if (to === null) return;
     const from = path.split("/").slice(0, -1).join("/");
@@ -1055,22 +1086,46 @@ const dragHost: DragHost = {
 };
 enableDrag(sidebar, dragHost);
 
-// Ctrl+K — поиск (на маке ⌘K), Ctrl+N — новая заметка.
+// При ресайзе окна временно гасим CSS-переходы раскладки, чтобы на Windows 10/11 не было «резинового» отставания (#69).
+let resizeAnimTimer = 0;
+window.addEventListener("resize", () => {
+  document.documentElement.classList.add("resizing-window");
+  clearTimeout(resizeAnimTimer);
+  resizeAnimTimer = window.setTimeout(() => document.documentElement.classList.remove("resizing-window"), 160);
+}, { passive: true });
+
+// Ctrl+K — поиск (на маке ⌘K), Ctrl+N — новая заметка, Ctrl+W — закрыть вкладку, Ctrl+Shift+E — PDF (#68).
+// Capture-фаза + проверка KeyboardEvent.code гарантируют работу на Windows (WebView2) и в русской раскладке.
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && searchShown()) { closeSearch(); return; }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey
-    && !(e.target as HTMLElement).closest(".note-text, input, textarea")) { e.preventDefault(); void undo(); return; }
-  if (!(e.ctrlKey || e.metaKey)) return;
-  if (e.key.toLowerCase() === "k") { e.preventDefault(); searchShown() ? closeSearch() : openSearch(); return; }
-  if (e.shiftKey && e.key.toLowerCase() === "e" && state.section === "notes" && state.selection.kind === "note") {
+  if (e.isComposing) return;
+  const currentOs = os("windows", "macos");
+  if (e.key === "Escape" && searchShown()) { e.preventDefault(); closeSearch(); return; }
+  if (matchShortcut(e, { key: "z", mod: true, shift: false }, currentOs) && !isEditableTarget(e.target)) {
+    e.preventDefault();
+    void undo();
+    return;
+  }
+  if (matchShortcut(e, { key: "k", mod: true, shift: false }, currentOs)) {
+    e.preventDefault();
+    searchShown() ? closeSearch() : openSearch();
+    return;
+  }
+  if (matchShortcut(e, { key: "e", mod: true, shift: true }, currentOs) && state.section === "notes" && state.selection.kind === "note") {
     e.preventDefault();
     const t = state.selection.path.split("/").pop()!.replace(/\.md$/, "");
     void exportPdf({ title: t, kind: "note", markdown: state.text });
     return;
   }
-  if (e.key.toLowerCase() === "w" && state.selection.kind === "note") { e.preventDefault(); closeTab(state.selection.path); return; }
-  if (e.key.toLowerCase() === "n") { e.preventDefault(); actions.querySelector<HTMLButtonElement>('[data-act="new-note"]')?.click(); }
-});
+  if (matchShortcut(e, { key: "w", mod: true, shift: false }, currentOs) && state.selection.kind === "note") {
+    e.preventDefault();
+    closeTab(state.selection.path);
+    return;
+  }
+  if (matchShortcut(e, { key: "n", mod: true, shift: false }, currentOs)) {
+    e.preventDefault();
+    actions.querySelector<HTMLButtonElement>('[data-act="new-note"]')?.click();
+  }
+}, true);
 
 // ——— старт ———
 async function openVideo(id: string) {
@@ -1083,6 +1138,11 @@ async function openVideo(id: string) {
 export const shell = { get backend() { return backend; }, get state() { return state; }, openNote, openVideo, app };
 (async () => {
   backend = await api;
+  if (backend.inTauri) {
+    await listen<{ state: string; message?: string }>("dictation", ({ payload }) => {
+      if (payload.state === "error") toast(payload.message ?? "надиктовка не запустилась");
+    }).catch(() => {});
+  }
   const params = new URLSearchParams(location.search);
   const demo = params.get("open");
   const tourOnboarding = !backend.inTauri && params.get("onboarding") === "1";

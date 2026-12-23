@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorHTML, renderMermaidSVG } from "../src/editor.ts";
+import { buildPdfDocumentHtml } from "../src/pdf.ts";
+import { matchShortcut, modHint, isEditableTarget } from "../src/hotkeys.ts";
+import { describeCalendarAccess } from "../src/calendar-status.ts";
+import { isReservedRootFolderName, isServiceRootFolder, reservedFolderWarning } from "../src/service-folders.ts";
 
 test("formats inline markdown without losing raw syntax", () => {
   const html = editorHTML("# Заголовок\nОбычный **жирный**, *курсив*, `код` и ~~старое~~.");
@@ -98,4 +102,72 @@ test("renders GFM tables and LaTeX math in presentation slides (#54, #56)", () =
   assert.match(html, /<table class="slide-table">/);
   assert.match(html, /<msup>/);
   assert.match(html, />42</);
+});
+
+test("buildPdfDocumentHtml strips contenteditable and warns on embedded widgets (#76)", () => {
+  const md = [
+    "# Отчёт за квартал",
+    "",
+    "| Метрика | Значение |",
+    "| --- | ---: |",
+    "| Выручка | 120 |",
+    "",
+    "```widget",
+    "id: таймер",
+    "```",
+  ].join("\n");
+  const { html, warnings } = buildPdfDocumentHtml({ title: "Отчёт", kind: "note", markdown: md });
+  assert.match(html, /<h1>Отчёт<\/h1>/);
+  assert.match(html, /<table>/);
+  assert.doesNotMatch(html, /contenteditable=/i);
+  assert.match(html, /class="pdf-block-warn"/);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /таймер/);
+});
+
+test("matchShortcut handles Windows Ctrl, macOS Cmd, Russian layout, and ignores AltGr (#68)", () => {
+  // Windows Ctrl+K в английской и русской раскладке (e.key === "л", e.code === "KeyK")
+  assert.equal(matchShortcut({ key: "k", code: "KeyK", ctrlKey: true }, { key: "k", mod: true, shift: false }, "windows"), true);
+  assert.equal(matchShortcut({ key: "л", code: "KeyK", ctrlKey: true }, { key: "k", mod: true, shift: false }, "windows"), true);
+  // На Windows Cmd (WinKey) не должен срабатывать вместо Ctrl
+  assert.equal(matchShortcut({ key: "k", code: "KeyK", metaKey: true }, { key: "k", mod: true, shift: false }, "windows"), false);
+  // На Windows AltGr (ctrlKey + altKey) должен игнорироваться
+  assert.equal(matchShortcut({ key: "k", code: "KeyK", ctrlKey: true, altKey: true }, { key: "k", mod: true, shift: false }, "windows"), false);
+  // На macOS ⌘+Shift+E работает даже в русской раскладке ("У", KeyE)
+  assert.equal(matchShortcut({ key: "У", code: "KeyE", metaKey: true, shiftKey: true }, { key: "e", mod: true, shift: true }, "macos"), true);
+  // IME-композиция игнорируется
+  assert.equal(matchShortcut({ key: "k", code: "KeyK", ctrlKey: true, isComposing: true }, { key: "k", mod: true }, "windows"), false);
+  assert.equal(modHint("windows", "k"), "Ctrl+K");
+  assert.equal(modHint("macos", "k"), "⌘K");
+  assert.equal(isEditableTarget(null), false);
+});
+
+test("describeCalendarAccess reports accurate status for macOS and Windows (#63)", () => {
+  const win = describeCalendarAccess(false, null, false);
+  assert.equal(win.badgeKind, "granted");
+  assert.match(win.description, /Windows/);
+
+  const macFull = describeCalendarAccess(true, { supported: true, access: "full" }, false);
+  assert.equal(macFull.badgeKind, "granted");
+
+  const macDenied = describeCalendarAccess(true, { supported: true, access: "denied" }, false);
+  assert.equal(macDenied.badgeKind, "action");
+  assert.ok(macDenied.unavailableNote);
+
+  // Ошибка проверки НЕ должна отображаться как выданный доступ
+  const macErr = describeCalendarAccess(true, null, true);
+  assert.equal(macErr.badgeKind, "retry");
+  assert.equal(macErr.actionId, "calendar-retry");
+});
+
+test("service folders are hidden only at vault root and protected from silent overwrite/disappearance", () => {
+  assert.equal(isServiceRootFolder("виджеты", 0), true);
+  assert.equal(isServiceRootFolder("Виджеты", 0), true);
+  assert.equal(isServiceRootFolder("виджеты", 1), false); // подпапка Проекты/виджеты видна
+  assert.equal(isServiceRootFolder("Проекты", 0), false);
+
+  assert.equal(isReservedRootFolderName("", "виджеты"), true);
+  assert.equal(isReservedRootFolderName("", "Доски"), true);
+  assert.equal(isReservedRootFolderName("Проекты", "виджеты"), false);
+  assert.match(reservedFolderWarning("виджеты"), /зарезервировано/);
 });
