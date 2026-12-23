@@ -6,6 +6,7 @@ import { matchShortcut, modHint, isEditableTarget } from "../src/hotkeys.ts";
 import { describeCalendarAccess } from "../src/calendar-status.ts";
 import { isReservedRootFolderName, isServiceRootFolder, reservedFolderWarning } from "../src/service-folders.ts";
 import { canMovePath } from "../src/drag.ts";
+import { parseNoteTags, setNoteTags, renameTagInMarkdown, remapFolderTags } from "../src/tags.ts";
 
 test("formats inline markdown without losing raw syntax", () => {
   const html = editorHTML("# Заголовок\nОбычный **жирный**, *курсив*, `код` и ~~старое~~.");
@@ -180,4 +181,21 @@ test("canMovePath blocks cyclic folder moves and same-parent no-ops (#75)", () =
   assert.equal(canMovePath("Проекты", "Проекты"), false);
   assert.equal(canMovePath("Проекты", "Проекты/Дизайн"), false);
   assert.equal(canMovePath("Проекты/Дизайн", "Архив"), true);
+});
+
+test("tags system stores explicit note tags only (no auto-tags) and remaps moved folder tags (#74)", () => {
+  const md = "# Заметка\nТекст про #учёба и #проект — автотеги не должны появляться.";
+  assert.deepEqual(parseNoteTags(md), []);
+
+  const withFm = setNoteTags(md, ["учёба", "важное"]);
+  assert.match(withFm, /^---\ntags: \[учёба, важное\]\n---/);
+  assert.deepEqual(parseNoteTags(withFm), ["учёба", "важное"]);
+
+  const renamed = renameTagInMarkdown(withFm, "учёба", "курс");
+  assert.deepEqual(parseNoteTags(renamed), ["курс", "важное"]);
+  assert.match(renamed, /#учёба/); // текст заметки не трогается
+
+  const remapped = remapFolderTags({ "Проекты": ["работа"], "Проекты/Дизайн": ["ui"] }, "Проекты", "Архив/Проекты");
+  assert.deepEqual(remapped["Архив/Проекты"], ["работа"]);
+  assert.deepEqual(remapped["Архив/Проекты/Дизайн"], ["ui"]);
 });
