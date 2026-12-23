@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.1.0 — 2026-12-23
+
+Feature release for `<notes>` on macOS (Apple Silicon) and Windows (x64).
+
+### Notes and Navigation
+- Redesigned folder and note tree/overview interaction with cyclic move protection (#75).
+- Explicit tag system for notes (frontmatter) and folders with overview tag filtering and automatic tag remapping on folder move (#74).
+- Linked fragments: internal `[[note]]` links, live `![[note^id]]` embeds (paragraphs and tables), backlinks, and cycle detection (#52).
+- Expanded offline Mermaid diagrams in notes (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `mindmap`), diagram titles, and malformed diagram isolation (#64).
+
+### Theme and Updates
+- Smooth light/dark theme transitions across the app and embedded widgets (#60).
+- Built-in update checker in Settings → About via public GitHub Releases API with SemVer comparison and direct download links (#77).
+
+## 2.0.1 — 2026-12-23
+
+Bugfix and security release for `<notes>` 2.0 on macOS and Windows.
+- Native PDF export via `window.print()`, high-contrast light PDF styling, and widget placeholders (#76, #108).
+- Cross-platform hotkeys via `KeyboardEvent.code` supporting Windows and Russian layouts (#68).
+- GPU-composited animations on Windows (#69) and accurate Apple Calendar / `.ics` access status (#63).
+- Password Safe security audit fixes (#73) and root service-folder hiding/protection.
+
 ## 2.0.0 — 2026-12-11
 
 Release for `<notes>` 2.0 on macOS (Apple Silicon) and Windows (x64) from one shared Rust + Tauri codebase. Plain Markdown files in a folder you own, git history, on-device speech recognition, boards, presentations, widgets, formulas, and PDF export.
