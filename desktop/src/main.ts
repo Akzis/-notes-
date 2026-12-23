@@ -1069,6 +1069,14 @@ const dragHost: DragHost = {
 };
 enableDrag(sidebar, dragHost);
 
+// При ресайзе окна временно гасим CSS-переходы раскладки, чтобы на Windows 10/11 не было «резинового» отставания (#69).
+let resizeAnimTimer = 0;
+window.addEventListener("resize", () => {
+  document.documentElement.classList.add("resizing-window");
+  clearTimeout(resizeAnimTimer);
+  resizeAnimTimer = window.setTimeout(() => document.documentElement.classList.remove("resizing-window"), 160);
+}, { passive: true });
+
 // Ctrl+K — поиск (на маке ⌘K), Ctrl+N — новая заметка, Ctrl+W — закрыть вкладку, Ctrl+Shift+E — PDF (#68).
 // Capture-фаза + проверка KeyboardEvent.code гарантируют работу на Windows (WebView2) и в русской раскладке.
 window.addEventListener("keydown", (e) => {
