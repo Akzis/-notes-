@@ -1,11 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorHTML, renderMermaidSVG } from "../src/editor.ts";
-<<<<<<< HEAD
 import { buildPdfDocumentHtml } from "../src/pdf.ts";
-=======
 import { matchShortcut, modHint, isEditableTarget } from "../src/hotkeys.ts";
->>>>>>> fix/68-crossplatform-hotkeys
+import { describeCalendarAccess } from "../src/calendar-status.ts";
 
 test("formats inline markdown without losing raw syntax", () => {
   const html = editorHTML("# Заголовок\nОбычный **жирный**, *курсив*, `код` и ~~старое~~.");
@@ -105,6 +103,7 @@ test("renders GFM tables and LaTeX math in presentation slides (#54, #56)", () =
   assert.match(html, />42</);
 });
 
+<<<<<<< HEAD
 test("buildPdfDocumentHtml strips contenteditable and warns on embedded widgets (#76)", () => {
   const md = [
     "# Отчёт за квартал",
@@ -141,4 +140,22 @@ test("matchShortcut handles Windows Ctrl, macOS Cmd, Russian layout, and ignores
   assert.equal(modHint("windows", "k"), "Ctrl+K");
   assert.equal(modHint("macos", "k"), "⌘K");
   assert.equal(isEditableTarget(null), false);
+});
+
+test("describeCalendarAccess reports accurate status for macOS and Windows (#63)", () => {
+  const win = describeCalendarAccess(false, null, false);
+  assert.equal(win.badgeKind, "granted");
+  assert.match(win.description, /Windows/);
+
+  const macFull = describeCalendarAccess(true, { supported: true, access: "full" }, false);
+  assert.equal(macFull.badgeKind, "granted");
+
+  const macDenied = describeCalendarAccess(true, { supported: true, access: "denied" }, false);
+  assert.equal(macDenied.badgeKind, "action");
+  assert.ok(macDenied.unavailableNote);
+
+  // Ошибка проверки НЕ должна отображаться как выданный доступ
+  const macErr = describeCalendarAccess(true, null, true);
+  assert.equal(macErr.badgeKind, "retry");
+  assert.equal(macErr.actionId, "calendar-retry");
 });
