@@ -11,10 +11,12 @@ export type { Note };
 import { icon, type Glyph } from "./icons";
 import { drawSlats, startLaunchScene } from "./slats";
 import { startGlass, refreshGlass } from "./glass";
-import { bindMarkdown, editorHTML, setWidgetResolver } from "./editor";
+import { bindMarkdown, editorHTML, setLinkResolver, setWidgetResolver } from "./editor";
+import { parseLinkTarget } from "./links";
 import { closeSearch, openSearch, searchShown } from "./search";
 import { isEditableTarget, matchShortcut } from "./hotkeys";
 import { isReservedRootFolderName, isServiceRootFolder, reservedFolderWarning } from "./service-folders";
+import { normalizeTag, parseNoteTags, remapFolderTags, setNoteTags, uniqueTags } from "./tags";
 import { showMenu, type MenuItem } from "./menu";
 import { enableDrag, enableFileDrop, type DragHost } from "./drag";
 import type { WidgetDef } from "./widgets";
@@ -56,7 +58,16 @@ const state = {
   pins: [] as string[],
   /** Папка, в которой сейчас вписывают имя новой папки. */
   naming: null as string | null,
+  /** Активный фильтр по тегу в разделе «заметки» (#74). */
+  activeTag: null as string | null,
 };
+const noteTagsCache = new Map<string, string[]>();
+function allKnownTags(): string[] {
+  const all: string[] = [];
+  for (const list of noteTagsCache.values()) all.push(...list);
+  for (const list of Object.values(prefs.folderTags ?? {})) all.push(...list);
+  return uniqueTags(all).sort();
+}
 
 let backend: Api;
 const app = document.getElementById("app")!;
@@ -370,23 +381,47 @@ const folderSvg = `<svg viewBox="0 0 184 133" aria-hidden="true"><path fill="cur
 
 function overviewHTML(folder: Folder): string {
   const root = folder.path === "";
-  const visibleFolders = root ? folder.folders.filter((f) => !isServiceRootFolder(f.name, 0)) : folder.folders;
-  const visibleNoteCount = root
-    ? folder.notes.length + visibleFolders.reduce((sum, f) => sum + f.note_count, 0)
-    : folder.note_count;
+  const baseFolders = root ? folder.folders.filter((f) => !isServiceRootFolder(f.name, 0)) : folder.folders;
+  const fTags = folder.path ? uniqueTags(prefs.folderTags?.[folder.path] ?? []) : [];
+  const allTags = allKnownTags();
+  const tagFilterBar = allTags.length ? `<div class="tag-bar tag-filter-bar">
+    ${allTags.map((t) => `<button class="tag-chip${state.activeTag === t ? " on" : ""}" data-tag-filter="${esc(t)}">#${esc(t)}</button>`).join("")}
+    ${state.activeTag ? `<button class="note-qbtn" data-tag-clear>сбросить</button>` : ""}
+  </div>` : "";
+  const folderTagBar = folder.path ? `<div class="tag-bar">
+    ${fTags.map((t) => `<span class="tag-chip">#${esc(t)}<button class="tag-x" data-tag-rm-folder="${esc(folder.path)}" data-tag-val="${esc(t)}" title="снять тег">×</button></span>`).join("")}
+    <button class="note-qbtn" data-tag-add-folder="${esc(folder.path)}">+ тег</button>
+  </div>` : "";
+  const visibleFolders = state.activeTag
+    ? baseFolders.filter((f) => uniqueTags(prefs.folderTags?.[f.path] ?? []).includes(state.activeTag!))
+    : baseFolders;
+  const visibleNotes = state.activeTag
+    ? folder.notes.filter((n) => (noteTagsCache.get(n.path) ?? []).includes(state.activeTag!) || fTags.includes(state.activeTag!))
+    : folder.notes;
+  const visibleNoteCount = state.activeTag
+    ? visibleNotes.length
+    : root
+      ? folder.notes.length + baseFolders.reduce((sum, f) => sum + f.note_count, 0)
+      : folder.note_count;
   return `<div class="overview overview-fixed">
     <header class="overview-head">
       <h1>${root ? "все заметки" : esc(folder.name)}</h1>
       <div class="counts">${visibleFolders.length} ${plural(visibleFolders.length, "папка", "папки", "папок")} | ${visibleNoteCount} ${plural(visibleNoteCount, "заметка", "заметки", "заметок")}</div>
+      ${folderTagBar}
+      ${root ? tagFilterBar : ""}
     </header>
     <div class="overview-scroll">
-      <div class="cards">${visibleFolders.map((f) => `
+      <div class="cards">${visibleFolders.map((f) => {
+        const st = uniqueTags(prefs.folderTags?.[f.path] ?? []);
+        const badge = st.length ? `<div class="card-tags">${st.slice(0, 3).map((t) => `<span>#${esc(t)}</span>`).join("")}</div>` : "";
+        return `
         <button class="card" data-folder="${esc(f.path)}">${folderSvg}<b>${esc(f.name)}</b>
-          <small>${f.note_count} ${plural(f.note_count, "заметка", "заметки", "заметок")}</small></button>`).join("")}
+          <small>${f.note_count} ${plural(f.note_count, "заметка", "заметки", "заметок")}</small>${badge}</button>`;
+      }).join("")}
         <button class="card new-card" data-new-folder="${esc(folder.path)}">${folderSvg}${icon("plus", 24)}<b>новая папка</b></button>
       </div>
-      ${folder.notes.length ? `<div class="list-title">${root ? "без папки" : "заметки"}</div>
-        ${folder.notes.map((n: Note) => `<button class="note-row" data-note="${esc(n.path)}">${icon("file")}
+      ${visibleNotes.length ? `<div class="list-title">${root ? "без папки" : "заметки"}</div>
+        ${visibleNotes.map((n: Note) => `<button class="note-row" data-note="${esc(n.path)}">${icon("file")}
           <span>${esc(n.title)}</span><small>${when(n.modified)}</small></button>`).join("")}` : ""}
     </div>
   </div>`;
@@ -399,12 +434,20 @@ function words(text: string) {
 function noteHTML(path: string): string {
   const title = path.split("/").pop()!.replace(/\.md$/, "");
   const n = words(state.text);
+  const nTags = parseNoteTags(state.text);
+  noteTagsCache.set(path, nTags);
+  const tagBar = `<div class="tag-bar">
+    ${nTags.map((t) => `<span class="tag-chip">#${esc(t)}<button class="tag-x" data-tag-rm-note="${esc(path)}" data-tag-val="${esc(t)}" title="снять тег">×</button></span>`).join("")}
+    <button class="note-qbtn" data-tag-add-note="${esc(path)}">+ тег</button>
+  </div>`;
   return `<article class="note">
     <header class="note-head">
       <input class="note-title" value="${esc(title)}" placeholder="без названия" spellcheck="false">
       <div class="note-meta">изменено ${when(state.saved / 1000)} · ${n} ${plural(n, "слово", "слова", "слов")}</div>
+      ${tagBar}
       <div class="note-quick-bar">
         <button class="note-qbtn" data-note-ins="table">+ таблица</button>
+        <button class="note-qbtn" data-note-ins="diagram">+ схема</button>
         <button class="note-qbtn" data-note-ins="params">+ параметры</button>
         <button class="note-qbtn" data-note-ins="math">+ формула</button>
         <button class="note-qbtn" data-note-ins="photo">+ фото</button>
@@ -614,6 +657,7 @@ function bindEditor() {
   bindMarkdown(editor, (text) => {
     state.text = text;
     const path = state.selection.path;
+    noteTextCache.set(path, text);
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(async () => {
       saveTimer = 0;
@@ -672,8 +716,38 @@ function closeTab(path: string) {
   else { state.selection = { kind: "folder", path: path.split("/").slice(0, -1).join("/") }; render(); }
 }
 
+const noteTextCache = new Map<string, string>();
+setLinkResolver((path) => {
+  const exact = noteTextCache.get(path);
+  if (exact !== undefined) return exact;
+  const lower = path.toLowerCase();
+  for (const [k, v] of noteTextCache.entries()) {
+    if (k.toLowerCase() === lower || k.toLowerCase().endsWith(`/${lower}`)) return v;
+  }
+  return undefined;
+});
+
+async function preloadEmbedSources(markdown: string) {
+  const re = /^!\[\[([^\]]+)\]\]$/gm;
+  const targets = new Set<string>();
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(markdown))) {
+    const p = parseLinkTarget(m[1]).path;
+    if (p && !noteTextCache.has(p)) targets.add(p);
+  }
+  if (!targets.size) return;
+  await Promise.all([...targets].map(async (p) => {
+    try {
+      const txt = await backend.read(p);
+      noteTextCache.set(p, txt);
+    } catch { /* удалённый или отсутствующий источник — покажет ошибку в блоке */ }
+  }));
+}
+
 async function openNote(path: string) {
   state.text = await backend.read(path);
+  noteTextCache.set(path, state.text);
+  await preloadEmbedSources(state.text);
   state.saved = (findNote(path)?.modified ?? Date.now() / 1000) * 1000;
   state.selection = { kind: "note", path };
   state.section = "notes";
@@ -688,11 +762,93 @@ function findNote(path: string, node = state.tree): Note | null {
 
 // ——— клики ———
 app.addEventListener("click", async (e) => {
+  const linkEl = (e.target as HTMLElement).closest<HTMLElement>("[data-wikilink], [data-embed-open]");
+  if (linkEl) {
+    e.preventDefault();
+    const targetPath = linkEl.dataset.wikilink ?? linkEl.dataset.embedOpen ?? "";
+    if (targetPath) {
+      try {
+        await openNote(targetPath);
+      } catch {
+        toast(`документ не найден: ${targetPath}`);
+      }
+    }
+    return;
+  }
   const el = (e.target as HTMLElement).closest<HTMLElement>("button");
   const tab = (e.target as HTMLElement).closest<HTMLElement>(".tab");
   if (el?.dataset.close) { closeTab(el.dataset.close); return; }
   if (tab && !el) { await openNote(tab.dataset.tab!); return; }
   if (!el) return;
+  if (el.dataset.tagFilter) {
+    state.activeTag = state.activeTag === el.dataset.tagFilter ? null : el.dataset.tagFilter;
+    if (state.activeTag && state.tree) {
+      const notesToIndex: Note[] = [];
+      const walk = (f: Folder) => { notesToIndex.push(...f.notes); f.folders.forEach(walk); };
+      walk(state.tree);
+      await Promise.all(notesToIndex.filter((n) => !noteTagsCache.has(n.path)).slice(0, 120).map(async (n) => {
+        try { noteTagsCache.set(n.path, parseNoteTags(await backend.read(n.path))); } catch { /* ignore */ }
+      }));
+    }
+    lastKey = "";
+    render();
+    return;
+  }
+  if (el.dataset.tagClear !== undefined) {
+    state.activeTag = null;
+    lastKey = "";
+    render();
+    return;
+  }
+  if (el.dataset.tagAddNote && state.selection.kind === "note") {
+    const existing = allKnownTags();
+    const raw = window.prompt(existing.length ? `Новый тег (уже есть: ${existing.join(", ")}):` : "Введите тег:", "");
+    const tag = normalizeTag(raw ?? "");
+    if (!tag) return;
+    const cur = parseNoteTags(state.text);
+    state.text = setNoteTags(state.text, [...cur, tag]);
+    noteTagsCache.set(state.selection.path, parseNoteTags(state.text));
+    await backend.write(state.selection.path, state.text);
+    lastKey = "";
+    render();
+    return;
+  }
+  if (el.dataset.tagRmNote && el.dataset.tagVal && state.selection.kind === "note") {
+    const cur = parseNoteTags(state.text).filter((t) => t !== el.dataset.tagVal);
+    state.text = setNoteTags(state.text, cur);
+    noteTagsCache.set(state.selection.path, cur);
+    await backend.write(state.selection.path, state.text);
+    lastKey = "";
+    render();
+    return;
+  }
+  if (el.dataset.tagAddFolder) {
+    const folderPath = el.dataset.tagAddFolder;
+    const existing = allKnownTags();
+    const raw = window.prompt(existing.length ? `Тег для папки (уже есть: ${existing.join(", ")}):` : "Введите тег для папки:", "");
+    const tag = normalizeTag(raw ?? "");
+    if (!tag) return;
+    const nextMap = { ...(prefs.folderTags ?? {}) };
+    nextMap[folderPath] = uniqueTags([...(nextMap[folderPath] ?? []), tag]);
+    const nextPrefs = { ...prefs, folderTags: nextMap };
+    await backend.setPrefs(nextPrefs);
+    applyPrefs(nextPrefs);
+    lastKey = "";
+    render();
+    return;
+  }
+  if (el.dataset.tagRmFolder && el.dataset.tagVal) {
+    const folderPath = el.dataset.tagRmFolder;
+    const nextMap = { ...(prefs.folderTags ?? {}) };
+    nextMap[folderPath] = (nextMap[folderPath] ?? []).filter((t) => t !== el.dataset.tagVal);
+    if (!nextMap[folderPath].length) delete nextMap[folderPath];
+    const nextPrefs = { ...prefs, folderTags: nextMap };
+    await backend.setPrefs(nextPrefs);
+    applyPrefs(nextPrefs);
+    lastKey = "";
+    render();
+    return;
+  }
   if (el.dataset.newFolder !== undefined) {
     // Карточка «новая папка» в обзоре — имя вписывается строкой в панели, как из меню.
     state.naming = el.dataset.newFolder;
@@ -763,6 +919,7 @@ app.addEventListener("click", async (e) => {
     } else {
       const snippets: Record<string, string> = {
         table: "\n\n| колонка 1 | колонка 2 |\n| --- | --- |\n| значение | значение |\n",
+        diagram: "\n\n```mermaid\n%% title: Схема процесса\nflowchart TD\n  A[Идея] --> B{Проверить}\n  B -->|да| C[Готово]\n  B -->|нет| D[Доработать]\n```\n",
         params: "\n\n```params\nцена = 1500\nколичество = 12\nитого = цена * количество\n```\n\nИтого: {{итого}} ₽\n",
         math: "\n\n$$\nE = mc^2\n$$\n",
       };
@@ -820,24 +977,33 @@ function animateTheme() {
   themeTimer = window.setTimeout(() => {
     root.classList.remove("theming");
     refreshGlass();
-  }, 600);
+  }, 280);
+}
+function syncWidgetThemes(dark: boolean) {
+  const theme = dark ? "dark" : "light";
+  document.querySelectorAll<HTMLIFrameElement>("iframe.widget-frame, iframe.board-widget-frame").forEach((frame) => {
+    frame.contentWindow?.postMessage({ type: "notes-theme", theme }, "*");
+  });
 }
 function applyPrefs(next: Prefs) {
   const root = document.documentElement;
   const nextDark = next.theme === "dark" || (next.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-  if (!forced && isDark() !== nextDark) animateTheme();
+  const changed = !forced && isDark() !== nextDark;
+  if (changed) animateTheme();
   prefs = next;
   if (!forced) {
     if (next.theme === "light" || next.theme === "dark") root.dataset.theme = next.theme;
     else delete root.dataset.theme;
   }
+  syncWidgetThemes(isDark());
   setLanguage(languageFor(next.uiLanguage));
   if (backend?.inTauri) void import("@tauri-apps/api/core").then(({ invoke }) => invoke("set_app_icon", { dark: isDark() }).catch(() => {}));
   if (backend?.inTauri) void trayIcon();
   root.style.setProperty("--note-size", `${next.textSize ?? 15}px`);
   root.style.setProperty("--note-grow", `${(next.textSize ?? 15) - 15}px`);
   document.querySelectorAll<HTMLElement>(".note-text").forEach((e) => (e.spellcheck = next.spellcheck ?? true));
-  paintSlats();
+  if (changed) requestAnimationFrame(() => paintSlats());
+  else paintSlats();
 }
 
 // ——— история в git: версия по расписанию, статус — в капсуле шапки ———
@@ -1013,6 +1179,25 @@ function itemsFor(path: string, folder: boolean): MenuItem[] {
     } });
   }
   if (path) {
+    items.push({ label: "Переименовать…", run: async () => {
+      const curName = path.split("/").pop()!.replace(/\.md$/, "");
+      const nextName = window.prompt(folder ? "Новое имя папки:" : "Новое имя заметки:", curName)?.trim();
+      if (!nextName || nextName === curName) return;
+      try {
+        const renamed = await backend.rename(path, nextName);
+        undoable("переименование", async () => { await backend.rename(renamed, curName); });
+        state.tabs = state.tabs.map((p) => rebase(p, path, renamed));
+        state.pins = state.pins.map((p) => rebase(p, path, renamed));
+        await backend.setPins(state.pins);
+        state.selection = { ...state.selection, path: rebase(state.selection.path, path, renamed) };
+        state.expanded = new Set([...state.expanded].map((p) => rebase(p, path, renamed)));
+        await reload();
+        lastKey = "";
+        render();
+      } catch (err) {
+        toast(`не удалось переименовать: ${err}`);
+      }
+    } });
     items.push({ label: "Дублировать", run: async () => {
       const copy = await backend.duplicate(path);
       undoable("дубль", () => backend.trash(copy));
@@ -1068,12 +1253,19 @@ const dragHost: DragHost = {
     state.tabs = state.tabs.map((p) => rebase(p, path, to));
     state.pins = state.pins.map((p) => rebase(p, path, to));
     await backend.setPins(state.pins);
+    if (prefs.folderTags && Object.keys(prefs.folderTags).length) {
+      const remapped = remapFolderTags(prefs.folderTags, path, to);
+      const nextPrefs = { ...prefs, folderTags: remapped };
+      await backend.setPrefs(nextPrefs);
+      applyPrefs(nextPrefs);
+    }
     state.selection = { ...state.selection, path: rebase(state.selection.path, path, to) };
     state.expanded = new Set([...state.expanded].map((p) => rebase(p, path, to)));
     if (folder) state.expanded.add(folder);
     await reload();
     lastKey = `${state.section}:${state.selection.kind}:${state.selection.path}:true`;
     render();
+    toast(folder ? `перенесено в «${folder.split("/").pop()}»` : "перенесено в корень");
   },
   async copyIn(paths, folder) {
     // На экране «видео» перетащенный файл — на расшифровку, а не в папку заметок.
@@ -1084,7 +1276,7 @@ const dragHost: DragHost = {
     render();
   },
 };
-enableDrag(sidebar, dragHost);
+enableDrag(app, dragHost);
 
 // При ресайзе окна временно гасим CSS-переходы раскладки, чтобы на Windows 10/11 не было «резинового» отставания (#69).
 let resizeAnimTimer = 0;
@@ -1307,3 +1499,27 @@ async function trayIcon() {
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("set_tray_icon", { png: [...new Uint8Array(await blob.arrayBuffer())] }).catch(() => {});
 }
+
+// Ненавязчивая фоновая проверка обновлений через GitHub Releases API (не блокирует запуск, #77).
+setTimeout(async () => {
+  try {
+    const { checkForUpdates, dismissVersion, isVersionDismissed, APP_LINKS } = await import("./updates");
+    const res = await checkForUpdates();
+    if (res.status !== "available" || !res.latestVersion || isVersionDismissed(res.latestVersion)) return;
+    const bar = document.createElement("div");
+    bar.className = "update-toast";
+    bar.innerHTML = `<span>Доступна новая версия <b>${esc(res.latestVersion)}</b></span>`
+      + `<button class="pill" data-upd-open>посмотреть обновление</button>`
+      + `<button class="pill" data-upd-close aria-label="закрыть">×</button>`;
+    bar.querySelector("[data-upd-open]")?.addEventListener("click", () => {
+      dismissVersion(res.latestVersion!);
+      void backend.openGithub(res.releaseUrl ?? APP_LINKS.releases);
+      bar.remove();
+    });
+    bar.querySelector("[data-upd-close]")?.addEventListener("click", () => {
+      dismissVersion(res.latestVersion!);
+      bar.remove();
+    });
+    document.body.append(bar);
+  } catch { /* сеть недоступна — не мешаем работе */ }
+}, 3500);

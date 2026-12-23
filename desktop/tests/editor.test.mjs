@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { editorHTML, renderMermaidSVG } from "../src/editor.ts";
+import { editorHTML, renderMermaidSVG, setLinkResolver } from "../src/editor.ts";
 import { buildPdfDocumentHtml } from "../src/pdf.ts";
 import { matchShortcut, modHint, isEditableTarget } from "../src/hotkeys.ts";
 import { describeCalendarAccess } from "../src/calendar-status.ts";
 import { isReservedRootFolderName, isServiceRootFolder, reservedFolderWarning } from "../src/service-folders.ts";
+import { canMovePath } from "../src/drag.ts";
+import { parseNoteTags, setNoteTags, renameTagInMarkdown, remapFolderTags } from "../src/tags.ts";
+import { resolveEmbed, findBacklinks } from "../src/links.ts";
+import { compareSemver, isSafeGithubReleaseUrl, parseReleaseResponse, selectReleaseAsset } from "../src/updates.ts";
 
 test("formats inline markdown without losing raw syntax", () => {
   const html = editorHTML("# Заголовок\nОбычный **жирный**, *курсив*, `код` и ~~старое~~.");
@@ -170,4 +174,127 @@ test("service folders are hidden only at vault root and protected from silent ov
   assert.equal(isReservedRootFolderName("", "Доски"), true);
   assert.equal(isReservedRootFolderName("Проекты", "виджеты"), false);
   assert.match(reservedFolderWarning("виджеты"), /зарезервировано/);
+});
+
+test("canMovePath blocks cyclic folder moves and same-parent no-ops (#75)", () => {
+  assert.equal(canMovePath("Проекты/план.md", "Работа"), true);
+  assert.equal(canMovePath("Проекты/план.md", ""), true);
+  assert.equal(canMovePath("Проекты/план.md", "Проекты"), false);
+  assert.equal(canMovePath("Проекты", "Проекты"), false);
+  assert.equal(canMovePath("Проекты", "Проекты/Дизайн"), false);
+  assert.equal(canMovePath("Проекты/Дизайн", "Архив"), true);
+});
+
+test("tags system stores explicit note tags only (no auto-tags) and remaps moved folder tags (#74)", () => {
+  const md = "# Заметка\nТекст про #учёба и #проект — автотеги не должны появляться.";
+  assert.deepEqual(parseNoteTags(md), []);
+
+  const withFm = setNoteTags(md, ["учёба", "важное"]);
+  assert.match(withFm, /^---\ntags: \[учёба, важное\]\n---/);
+  assert.deepEqual(parseNoteTags(withFm), ["учёба", "важное"]);
+
+  const renamed = renameTagInMarkdown(withFm, "учёба", "курс");
+  assert.deepEqual(parseNoteTags(renamed), ["курс", "важное"]);
+  assert.match(renamed, /#учёба/); // текст заметки не трогается
+
+  const remapped = remapFolderTags({ "Проекты": ["работа"], "Проекты/Дизайн": ["ui"] }, "Проекты", "Архив/Проекты");
+  assert.deepEqual(remapped["Архив/Проекты"], ["работа"]);
+  assert.deepEqual(remapped["Архив/Проекты/Дизайн"], ["ui"]);
+});
+
+test("linked fragments resolve ^block-id (text & table), update live, handle deleted source & cycles (#52)", () => {
+  const store = new Map([
+    ["источник.md", "# Документ\n\nВажный абзац ^p1\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n^tbl1"],
+    ["цикл-а.md", "![[цикл-б]]"],
+    ["цикл-б.md", "![[цикл-а]]"],
+  ]);
+  const reader = (p) => store.get(p);
+
+  // Абзац по ^block-id
+  const p1 = resolveEmbed("источник^p1", reader);
+  assert.equal(p1.ok, true);
+  assert.equal(p1.content, "Важный абзац");
+
+  // Таблица по ^block-id
+  const tbl = resolveEmbed("источник^tbl1", reader);
+  assert.equal(tbl.ok, true);
+  assert.match(tbl.content, /\| 1 \| 2 \|/);
+
+  // Рендер связанного экземпляра и автообновление при изменении источника
+  setLinkResolver(reader);
+  const h1 = editorHTML("Смотри [[источник]]\n\n![[источник^p1]]");
+  assert.match(h1, /class="md-wikilink"/);
+  assert.match(h1, /class="md-block md-embed-block"/);
+  assert.match(h1, /Важный абзац/);
+
+  store.set("источник.md", "# Документ\n\nОбновлённый абзац ^p1");
+  const h2 = editorHTML("![[источник^p1]]");
+  assert.match(h2, /Обновлённый абзац/);
+
+  // Удалённый источник и циклическая ссылка
+  const missing = resolveEmbed("удалено^x", reader);
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /не найден/);
+
+  const cyc = resolveEmbed("цикл-а", reader);
+  assert.equal(cyc.ok, false);
+  assert.match(cyc.error, /циклическая ссылка/);
+
+  // Обратные ссылки
+  const back = findBacklinks("источник.md", [{ path: "отчёт.md", text: "[[источник]] и ![[источник^p1]]" }]);
+  assert.equal(back.length, 2);
+});
+
+test("renders stateDiagram, mindmap, diagram aliases, and isolates malformed diagrams (#64)", () => {
+  const st = renderMermaidSVG("%% title: Жизненный цикл\nstateDiagram-v2\n  [*] --> Черновик\n  Черновик --> Готово : публикация");
+  assert.equal(st.ok, true);
+  assert.match(st.svg, /<title>Жизненный цикл<\/title>/);
+  assert.match(st.svg, /Черновик/);
+
+  const mm = renderMermaidSVG("mindmap\n  Корень\n    Ветка 1\n    Ветка 2");
+  assert.equal(mm.ok, true);
+  assert.match(mm.svg, /Ветка 1/);
+
+  // Алиас ```diagram и изоляция битой схемы рядом с обычным текстом
+  const md = "Текст до\n\n```diagram\nflowchart LR\n  A --> B\n```\n\n```scheme\nunknownType\n```\n\nТекст после";
+  const html = editorHTML(md);
+  assert.match(html, /Текст до/);
+  assert.match(html, /class="md-block md-mermaid-block"/);
+  assert.match(html, /class="md-block md-block-error"/);
+  assert.match(html, /Текст после/);
+});
+
+test("GitHub Releases SemVer comparison and safety validation (#77)", () => {
+  assert.ok(compareSemver("v2.0.0", "2.0.0-rc.1") > 0);
+  assert.ok(compareSemver("2.0.10", "2.0.2") > 0);
+  assert.equal(compareSemver("v2.1.0", "2.1.0"), 0);
+  assert.ok(compareSemver("1.9.9", "2.0.0") < 0);
+
+  // Доверенный домен GitHub Releases
+  assert.equal(isSafeGithubReleaseUrl("https://github.com/EdinstvoAI/-notes-/releases/tag/v2.0.0"), true);
+  assert.equal(isSafeGithubReleaseUrl("https://evil.example/releases/tag/v2.0.0"), false);
+
+  // Пререлиз и черновик не считаются доступным стабильным обновлением
+  assert.equal(parseReleaseResponse("2.0.0-rc.1", { tag_name: "v2.0.0-rc.2", prerelease: true, draft: false }).status, "up-to-date");
+  assert.equal(parseReleaseResponse("2.0.0-rc.1", { tag_name: "v2.1.0", prerelease: false, draft: true }).status, "up-to-date");
+
+  // Стабильный релиз новее текущей версии + подбор установщика под ОС
+  const assets = [
+    { name: "notes_2.0.0_aarch64.dmg", browser_download_url: "https://github.com/EdinstvoAI/-notes-/releases/download/v2.0.0/notes_2.0.0_aarch64.dmg", size: 26214400 },
+    { name: "notes_2.0.0_x64-setup.exe", browser_download_url: "https://github.com/EdinstvoAI/-notes-/releases/download/v2.0.0/notes_2.0.0_x64-setup.exe", size: 22020096 },
+  ];
+  const avail = parseReleaseResponse("2.0.0-rc.1", {
+    tag_name: "v2.0.0",
+    prerelease: false,
+    draft: false,
+    html_url: "https://github.com/EdinstvoAI/-notes-/releases/tag/v2.0.0",
+    assets,
+  }, Date.now(), "macos");
+  assert.equal(avail.status, "available");
+  assert.equal(avail.latestVersion, "2.0.0");
+  assert.equal(avail.asset?.name, "notes_2.0.0_aarch64.dmg");
+  assert.equal(selectReleaseAsset(assets, "windows")?.name, "notes_2.0.0_x64-setup.exe");
+
+  // Некорректный ответ API даёт нейтральный статус error, а не ложное обновление
+  assert.equal(parseReleaseResponse("2.0.0", null).status, "error");
 });
