@@ -243,3 +243,22 @@ test("linked fragments resolve ^block-id (text & table), update live, handle del
   const back = findBacklinks("источник.md", [{ path: "отчёт.md", text: "[[источник]] и ![[источник^p1]]" }]);
   assert.equal(back.length, 2);
 });
+
+test("renders stateDiagram, mindmap, diagram aliases, and isolates malformed diagrams (#64)", () => {
+  const st = renderMermaidSVG("%% title: Жизненный цикл\nstateDiagram-v2\n  [*] --> Черновик\n  Черновик --> Готово : публикация");
+  assert.equal(st.ok, true);
+  assert.match(st.svg, /<title>Жизненный цикл<\/title>/);
+  assert.match(st.svg, /Черновик/);
+
+  const mm = renderMermaidSVG("mindmap\n  Корень\n    Ветка 1\n    Ветка 2");
+  assert.equal(mm.ok, true);
+  assert.match(mm.svg, /Ветка 1/);
+
+  // Алиас ```diagram и изоляция битой схемы рядом с обычным текстом
+  const md = "Текст до\n\n```diagram\nflowchart LR\n  A --> B\n```\n\n```scheme\nunknownType\n```\n\nТекст после";
+  const html = editorHTML(md);
+  assert.match(html, /Текст до/);
+  assert.match(html, /class="md-block md-mermaid-block"/);
+  assert.match(html, /class="md-block md-block-error"/);
+  assert.match(html, /Текст после/);
+});
