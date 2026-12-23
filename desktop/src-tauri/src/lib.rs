@@ -905,8 +905,9 @@ fn create_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 /// «Создать папку» на первом входе — как на маке: окно сохранения с именем «notes», папка создаётся там.
 #[tauri::command]
 fn create_vault_at(path: String, state: State<AppState>, app: tauri::AppHandle) -> Result<Folder, String> {
-    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    open_vault(path, state, app)
+    let clean = path.strip_prefix("file://").unwrap_or(&path).trim().to_string();
+    std::fs::create_dir_all(&clean).map_err(|e| format!("не удалось создать папку: {e}"))?;
+    open_vault(clean, state, app)
 }
 
 /// Какая ОС — интерфейс выбирает стекло окна (Mica на Windows, Liquid Glass на маке).
