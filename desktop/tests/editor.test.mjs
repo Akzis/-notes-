@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { editorHTML, renderMermaidSVG } from "../src/editor.ts";
+import { editorHTML, renderMermaidSVG, setLinkResolver } from "../src/editor.ts";
 import { buildPdfDocumentHtml } from "../src/pdf.ts";
 import { matchShortcut, modHint, isEditableTarget } from "../src/hotkeys.ts";
 import { describeCalendarAccess } from "../src/calendar-status.ts";
 import { isReservedRootFolderName, isServiceRootFolder, reservedFolderWarning } from "../src/service-folders.ts";
 import { canMovePath } from "../src/drag.ts";
 import { parseNoteTags, setNoteTags, renameTagInMarkdown, remapFolderTags } from "../src/tags.ts";
+import { resolveEmbed, findBacklinks } from "../src/links.ts";
 
 test("formats inline markdown without losing raw syntax", () => {
   const html = editorHTML("# Заголовок\nОбычный **жирный**, *курсив*, `код` и ~~старое~~.");
@@ -198,4 +199,47 @@ test("tags system stores explicit note tags only (no auto-tags) and remaps moved
   const remapped = remapFolderTags({ "Проекты": ["работа"], "Проекты/Дизайн": ["ui"] }, "Проекты", "Архив/Проекты");
   assert.deepEqual(remapped["Архив/Проекты"], ["работа"]);
   assert.deepEqual(remapped["Архив/Проекты/Дизайн"], ["ui"]);
+});
+
+test("linked fragments resolve ^block-id (text & table), update live, handle deleted source & cycles (#52)", () => {
+  const store = new Map([
+    ["источник.md", "# Документ\n\nВажный абзац ^p1\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n^tbl1"],
+    ["цикл-а.md", "![[цикл-б]]"],
+    ["цикл-б.md", "![[цикл-а]]"],
+  ]);
+  const reader = (p) => store.get(p);
+
+  // Абзац по ^block-id
+  const p1 = resolveEmbed("источник^p1", reader);
+  assert.equal(p1.ok, true);
+  assert.equal(p1.content, "Важный абзац");
+
+  // Таблица по ^block-id
+  const tbl = resolveEmbed("источник^tbl1", reader);
+  assert.equal(tbl.ok, true);
+  assert.match(tbl.content, /\| 1 \| 2 \|/);
+
+  // Рендер связанного экземпляра и автообновление при изменении источника
+  setLinkResolver(reader);
+  const h1 = editorHTML("Смотри [[источник]]\n\n![[источник^p1]]");
+  assert.match(h1, /class="md-wikilink"/);
+  assert.match(h1, /class="md-block md-embed-block"/);
+  assert.match(h1, /Важный абзац/);
+
+  store.set("источник.md", "# Документ\n\nОбновлённый абзац ^p1");
+  const h2 = editorHTML("![[источник^p1]]");
+  assert.match(h2, /Обновлённый абзац/);
+
+  // Удалённый источник и циклическая ссылка
+  const missing = resolveEmbed("удалено^x", reader);
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /не найден/);
+
+  const cyc = resolveEmbed("цикл-а", reader);
+  assert.equal(cyc.ok, false);
+  assert.match(cyc.error, /циклическая ссылка/);
+
+  // Обратные ссылки
+  const back = findBacklinks("источник.md", [{ path: "отчёт.md", text: "[[источник]] и ![[источник^p1]]" }]);
+  assert.equal(back.length, 2);
 });
