@@ -50,7 +50,7 @@ export function buildPdfDocumentHtml(opts: PdfExportOptions): PdfBuildResult {
   );
 
   // Предупреждаем, если в заметке есть диаграмма с ошибкой синтаксиса.
-  if (body.includes("md-mermaid-err")) {
+  if (body.includes("md-block-error") || body.includes("md-mermaid-err")) {
     warnings.push("Одна или несколько диаграмм содержат ошибку синтаксиса и экспортированы с текстом ошибки.");
   }
 
@@ -139,7 +139,7 @@ export function openPdfExport(opts: PdfExportOptions) {
     });
 
     overlay.querySelector("[data-pdf-close]")?.addEventListener("click", closePdfExport);
-    overlay.querySelector("[data-pdf-print]")?.addEventListener("click", () => {
+    overlay.querySelector("[data-pdf-print]")?.addEventListener("click", async () => {
       printRoot?.remove();
       pageStyle?.remove();
       pageStyle = document.createElement("style");
@@ -156,7 +156,13 @@ export function openPdfExport(opts: PdfExportOptions) {
         removeEventListener("afterprint", cleanup);
       };
       addEventListener("afterprint", cleanup);
-      window.print();
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      if ("__TAURI_INTERNALS__" in window) {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("print_page");
+      } else {
+        window.print();
+      }
     });
   }
 
